@@ -27,19 +27,19 @@
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>iWalk adds the walks you plan to your calendar, with the route and its forecast.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>iWalk uses the camera to add photos and videos to your walks.</string>
+	<string>iWalk uses the camera to take photos and videos for your walks.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>iWalk reads your workouts and heart rate to show your history.</string>
+	<string>iWalk reads your workouts, their routes, distance, energy and heart rate to show them in your history and stats.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>iWalk saves your walks, hikes and runs, with their route, to Health.</string>
+	<string>iWalk saves your walks, hikes and runs to Health, with their route, distance and energy burned.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>iWalk uses your location to follow your route and record your walk, hike or run, even with no internet.</string>
+	<string>iWalk uses your location to show where you are on the map, follow your route and record your walk, hike or run, even with no internet.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>iWalk uses the microphone to record voice notes on your walks.</string>
+	<string>iWalk uses the microphone to record voice notes, and the sound in videos you take, on your walks.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>iWalk finds the photos you took during a walk, so you can add them to it.</string>
+	<string>iWalk finds the photos and videos you took during a walk, so you can add them to it. It doesn't change or upload your library.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>iWalk adds a reminder for the walks you plan, with the route and its forecast.</string>
+	<string>iWalk adds a reminder for the walks you plan, with the route and its forecast. It doesn't read your other reminders.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>
