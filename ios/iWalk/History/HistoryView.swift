@@ -24,13 +24,18 @@ struct HistoryView: View {
         favoritesOnly ? sessions.filter(\.isFavorite) : sessions
     }
 
+    private var showsHealthSection: Bool { !favoritesOnly && !otherWorkouts.isEmpty }
+
+    private var emptyMessage: String {
+        favoritesOnly ? "Tap the heart on a walk to add it here." : "Walks you record or import from Health appear here."
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if shown.isEmpty {
-                        Text(favoritesOnly ? "No favourites yet. Tap the heart on a walk to add it here." : "No recorded sessions yet.")
-                            .foregroundStyle(.secondary)
+                    if shown.isEmpty, showsHealthSection {
+                        Text(emptyMessage).foregroundStyle(.secondary)
                     }
                     ForEach(shown) { s in
                         NavigationLink {
@@ -61,7 +66,7 @@ struct HistoryView: View {
                 } header: {
                     Text(favoritesOnly ? "Favourites" : "Walks")
                 }
-                if !favoritesOnly, !otherWorkouts.isEmpty {
+                if showsHealthSection {
                     Section {
                         ForEach(otherWorkouts, id: \.uuid) { w in
                             HealthOnlyRow(workout: w)
@@ -73,7 +78,15 @@ struct HistoryView: View {
                     }
                 }
             }
+            .overlay {
+                if shown.isEmpty, !showsHealthSection {
+                    ContentUnavailableView(favoritesOnly ? "No favourites yet" : "No walks yet",
+                                           systemImage: favoritesOnly ? "heart" : "figure.walk",
+                                           description: Text(emptyMessage))
+                }
+            }
             .navigationTitle("History")
+            .settingsToolbarButton()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Picker("Show", selection: $favoritesOnly) {
@@ -85,7 +98,8 @@ struct HistoryView: View {
             }
             .refreshable { await loadWorkouts() }
             .task { await loadWorkouts() }
-            .alert("Save as route", isPresented: .constant(message != nil)) {
+            .alert("Save as route", isPresented: Binding(get: { message != nil },
+                                                         set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }
             } message: {
                 Text(message ?? "")
@@ -150,10 +164,11 @@ extension SessionRecord {
 private struct SessionRow: View {
     @Bindable var session: SessionRecord
     var isSaving = false
+    @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: session.activity.systemImage).font(.title2).frame(width: 36)
+            Image(systemName: session.activity.systemImage).font(.title2).frame(width: iconWidth)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).font(.headline)
                 Text("\(session.start.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: session.distanceKm)) · \(Format.duration(session.end.timeIntervalSince(session.start)))")
@@ -202,16 +217,17 @@ struct CompactLabel: LabelStyle {
 /// The heart: favourites a walk. Its own tap target, separate from the row's link.
 struct FavoriteButton: View {
     @Binding var isFavorite: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            withAnimation(.spring(duration: 0.3)) { isFavorite.toggle() }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { isFavorite.toggle() }
         } label: {
             Image(systemName: isFavorite ? "heart.fill" : "heart")
                 .font(.title3)
                 .foregroundStyle(isFavorite ? Color.pink : Color.secondary)
                 .symbolEffect(.bounce, value: isFavorite)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -249,13 +265,14 @@ extension SessionRecord {
 
 private struct HealthOnlyRow: View {
     let workout: HKWorkout
+    @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
     var body: some View {
         let activity = ActivityKind(workoutActivityType: workout.workoutActivityType)
         let km = workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
             .sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo)) ?? 0
         HStack(spacing: 12) {
-            Image(systemName: activity.systemImage).font(.title2).frame(width: 36)
+            Image(systemName: activity.systemImage).font(.title2).frame(width: iconWidth)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity.title).font(.headline)

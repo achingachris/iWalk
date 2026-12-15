@@ -66,8 +66,9 @@ struct MapLookMenu: View {
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
-        .background(.regularMaterial, in: Capsule())
+        .glassButtonStyle()
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
         .accessibilityValue(look.title)
     }
 }

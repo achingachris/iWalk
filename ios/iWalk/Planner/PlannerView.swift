@@ -24,9 +24,9 @@ struct PlannerView: View {
     @State private var heading: Double = 0
     /// The planner panel, or (minimized) a small pill beside the tab button.
     @State private var panelExpanded = false
-    @State private var idleToken = UUID()
     @State private var panelHeight: CGFloat = 0
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var pillHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct SavedLine {
         let record: RouteRecord
@@ -118,17 +118,17 @@ struct PlannerView: View {
             .onTapGesture(coordinateSpace: .global) { point in
                 // The first tap away from a selected route closes it; after that, taps add points.
                 if selected != nil {
-                    withAnimation(.snappy) { selectedRouteID = nil }
+                    withAnimation(motion) { selectedRouteID = nil }
                 } else if let c = proxy.convert(point, from: .global) {
                     model.add(Coordinate(c))
                 }
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            // Above the planner panel when it's open (the panel floats over the map).
+            // Above the planner panel or pill (both float over the map).
             MapLookMenu()
                 .padding()
-                .padding(.bottom, selected == nil && panelExpanded ? panelHeight : 0)
+                .padding(.bottom, selected == nil ? (panelExpanded ? panelHeight : pillHeight) : 0)
         }
         .safeAreaInset(edge: .top) {
             if !network.isOnline {
@@ -143,47 +143,37 @@ struct PlannerView: View {
             if let selected {
                 SavedRouteCard(route: selected.record, shape: RouteShapeKind.classify(selected.coords),
                                color: selected.color) {
-                    withAnimation(.snappy) { selectedRouteID = nil }
+                    withAnimation(motion) { selectedRouteID = nil }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         // The panel floats over the map rather than sitting in its safe area: changing the map's
         // safe area made MapKit slide the map up and redraw it (a white flash) on every open and close.
         .overlay(alignment: .bottom) {
             if selected == nil && panelExpanded {
-                PlannerPanel(showingSave: $showingSave, routeName: $routeName,
-                             onCollapse: collapsePanel, onInteract: { idleToken = UUID() })
+                PlannerPanel(showingSave: $showingSave, routeName: $routeName, onCollapse: collapsePanel)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        // Minimized: a pill on the same row as the tab button, so the map gets the whole screen.
-        .overlay(alignment: .bottomLeading) {
+        // Minimized: a pill just above the tab bar, so the map gets most of the screen.
+        .overlay(alignment: .bottom) {
             if selected == nil && !panelExpanded {
                 PlannerPill(showingSave: $showingSave, routeName: $routeName) {
-                    withAnimation(.snappy) { panelExpanded = true }
-                    idleToken = UUID()
+                    withAnimation(motion) { panelExpanded = true }
                 }
-                .padding(.leading, 16)
-                .padding(.trailing, 16 + 56 + 12)        // clear of the tab button
-                .padding(.bottom, -(FloatingTabBar.reservedHeight - 4))
-                .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pillHeight = $0 }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
             }
         }
         .onAppear {
             if !model.waypoints.isEmpty || model.editingRoute != nil { panelExpanded = true }
         }
-        .onChange(of: model.waypoints.count) { idleToken = UUID() }
         .onChange(of: model.editingRoute?.id) { _, id in
-            if id != nil { withAnimation(.snappy) { panelExpanded = true } }
-        }
-        // With nothing planned, an open panel minimizes itself after a few idle seconds.
-        .task(id: idleToken) {
-            guard panelExpanded, !voiceOver else { return }
-            try? await Task.sleep(for: .seconds(6))
-            guard !Task.isCancelled, model.waypoints.isEmpty, model.editingRoute == nil else { return }
-            collapsePanel()
+            if id != nil { withAnimation(motion) { panelExpanded = true } }
         }
         .onAppear {
             if locationManager.authorizationStatus == .notDetermined {
@@ -208,14 +198,17 @@ struct PlannerView: View {
         }
     }
 
+    /// No sliding or springing when Reduce Motion is on.
+    private var motion: Animation? { reduceMotion ? nil : .snappy }
+
     private func collapsePanel() {
-        withAnimation(.snappy) { panelExpanded = false }
+        withAnimation(motion) { panelExpanded = false }
     }
 
     /// Selects a saved route and frames it above the route card.
     private func select(_ line: SavedLine) {
         guard !isPlanning else { return }
-        withAnimation(.snappy) {
+        withAnimation(motion) {
             selectedRouteID = line.record.id
             if let rect = RouteStyle.fittedRect(line.coords, padding: 0.35) {
                 camera = .rect(rect)
@@ -255,6 +248,7 @@ private struct SavedRouteCard: View {
     @Environment(MirroredWorkout.self) private var mirror
     @State private var message: String?
     @State private var startingOnWatch = false
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 40
 
     private var busy: Bool { tracking.state != .idle || mirror.isActive || startingOnWatch }
 
@@ -264,18 +258,20 @@ private struct SavedRouteCard: View {
                 Image(systemName: route.activity.systemImage)
                     .font(.title3)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: iconSize, height: iconSize)
                     .background(Circle().fill(color))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(route.name).font(.headline).lineLimit(2)
                     RouteShapeBadge(kind: shape, color: color)
                 }
                 Spacer()
-                Button("Close", systemImage: "xmark.circle.fill", action: onClose)
+                Button("Close", systemImage: "xmark", action: onClose)
                     .labelStyle(.iconOnly)
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .tint(.secondary)
             }
 
             HStack {
@@ -288,19 +284,13 @@ private struct SavedRouteCard: View {
                 Text(message).font(.footnote).foregroundStyle(.orange)
             }
 
-            HStack {
-                startButton
-                    .buttonStyle(.borderedProminent)
-                Button("Details", systemImage: "info.circle") {
-                    services.routesPath = [route.id]
-                    services.selectedTab = .routes
-                }
-                Button("Edit", systemImage: "pencil") {
-                    model.load(route.dto)
-                    onClose()
-                }
+            // Side by side when they fit, stacked at large text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack { actions }
+                VStack(alignment: .leading) { actions }
             }
             .buttonStyle(.bordered)
+            .controlSize(.large)
             .labelStyle(.titleAndIcon)
             .tint(color)
             .disabled(busy)
@@ -309,6 +299,19 @@ private struct SavedRouteCard: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .padding(.horizontal)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder private var actions: some View {
+        startButton
+            .buttonStyle(.borderedProminent)
+        Button("Details", systemImage: "info.circle") {
+            services.routesPath = [route.id]
+            services.selectedTab = .routes
+        }
+        Button("Edit", systemImage: "pencil") {
+            model.load(route.dto)
+            onClose()
+        }
     }
 
     @ViewBuilder private var startButton: some View {
@@ -359,8 +362,9 @@ private struct PlannerPanel: View {
     @Binding var showingSave: Bool
     @Binding var routeName: String
     let onCollapse: () -> Void
-    let onInteract: () -> Void
     @AppStorage("showSavedRoutes") private var showSaved = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 42
 
     private var color: Color { model.activity.liveColor }
     private var hasPoints: Bool { !model.waypoints.isEmpty }
@@ -384,7 +388,7 @@ private struct PlannerPanel: View {
                             start: start, distanceKm: planned.distanceKm, durationMin: planned.durationMin,
                             routeId: model.editingRoute?.id), compact: true)
                             .padding(.horizontal, 16)
-                            .frame(height: 50)
+                            .frame(minHeight: 50)
                             .background(Color.primary.opacity(0.08), in: Capsule())
                             .tint(color)
                     }
@@ -400,9 +404,8 @@ private struct PlannerPanel: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .animation(.snappy, value: model.planned == nil)
-        .animation(.snappy, value: hasPoints)
-        .simultaneousGesture(TapGesture().onEnded(onInteract))
+        .animation(reduceMotion ? nil : .snappy, value: model.planned == nil)
+        .animation(reduceMotion ? nil : .snappy, value: hasPoints)
         .simultaneousGesture(
             DragGesture(minimumDistance: 20).onEnded { value in
                 // Down, and mostly down, so scrubbing the elevation chart doesn't minimize it.
@@ -417,45 +420,36 @@ private struct PlannerPanel: View {
 
     private var header: some View {
         VStack(spacing: 6) {
-            // Tap the handle or swipe the panel down to minimize it.
-            Button(action: onCollapse) {
-                Capsule()
-                    .fill(.secondary.opacity(0.5))
-                    .frame(width: 36, height: 5)
-                    .frame(maxWidth: .infinity, minHeight: 14)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Minimize planner")
-
             HStack(spacing: 12) {
                 Image(systemName: model.activity.systemImage)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
+                    .frame(width: iconSize, height: iconSize)
                     .background(color, in: Circle())
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline).lineLimit(1)
+                    Text(title).font(.headline).lineLimit(2)
                     HStack(spacing: 6) {
                         if model.isPlanning { ProgressView().controlSize(.mini) }
-                        Text(subtitle).lineLimit(1)
+                        Text(subtitle).lineLimit(2)
                     }
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if hasPoints {
-                    HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    if hasPoints {
                         CircleIconButton(systemImage: "arrow.uturn.backward", label: "Undo last point") {
                             model.undo()
                         }
                         CircleIconButton(systemImage: "trash", label: "Clear route", tint: .red) {
                             model.clear()
                         }
+                    } else if model.editingRoute != nil {
+                        CircleIconButton(systemImage: "xmark", label: "Stop editing") { model.clear() }
                     }
-                    .transition(.scale.combined(with: .opacity))
-                } else if model.editingRoute != nil {
-                    CircleIconButton(systemImage: "xmark", label: "Stop editing") { model.clear() }
+                    // Swiping the panel down does the same.
+                    CircleIconButton(systemImage: "chevron.down", label: "Minimize planner", action: onCollapse)
                 }
             }
         }
@@ -480,38 +474,35 @@ private struct PlannerPanel: View {
     // MARK: Activity and options
 
     private var activityPicker: some View {
-        HStack(spacing: 8) {
+        @Bindable var model = model
+        return Picker("Activity", selection: $model.activity) {
             ForEach(ActivityKind.allCases) { kind in
-                let selected = kind == model.activity
-                Button {
-                    model.activity = kind
-                } label: {
-                    Label(kind.title, systemImage: kind.systemImage)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .background(selected ? kind.liveColor : Color.primary.opacity(0.07), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                Text(kind.title).tag(kind)
             }
         }
+        .pickerStyle(.segmented)
         .sensoryFeedback(.selection, trigger: model.activity)
     }
 
     private var options: some View {
         @Bindable var model = model
         return HStack(spacing: 8) {
-            OptionChip(title: "Loop", systemImage: "arrow.triangle.2.circlepath",
-                       isOn: $model.isLoop, color: color)
-                .accessibilityHint("Ends the route where it started")
-            OptionChip(title: "My routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
-                       isOn: $showSaved, color: color)
-                .accessibilityLabel("Show saved routes")
+            Toggle(isOn: $model.isLoop) {
+                Label("Loop", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .accessibilityHint("Ends the route where it started")
+            Toggle(isOn: $showSaved) {
+                Label("My routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            }
+            .accessibilityLabel("Show saved routes")
             Spacer(minLength: 0)
         }
+        .toggleStyle(.button)
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .tint(color)
+        .sensoryFeedback(.selection, trigger: model.isLoop)
+        .sensoryFeedback(.selection, trigger: showSaved)
     }
 
     // MARK: Empty state and saving
@@ -521,7 +512,7 @@ private struct PlannerPanel: View {
             Image(systemName: "hand.tap.fill")
                 .font(.title3)
                 .foregroundStyle(color)
-                .frame(width: 36)
+                .accessibilityHidden(true)
             Text("Drop points along the way you want to go. iWalk finds paths between them; drag a point to move it, or long-press it to delete.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -543,14 +534,12 @@ private struct PlannerPanel: View {
             Label(model.editingRoute == nil ? "Save route" : "Update route",
                   systemImage: model.editingRoute == nil ? "square.and.arrow.down.fill" : "checkmark")
                 .font(.headline)
-                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(color, in: Capsule())
-                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .opacity(model.canSave ? 1 : 0.5)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(color)
         .disabled(!model.canSave)
     }
 }
@@ -562,7 +551,7 @@ private struct PlanStats: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            tile("Distance", Format.distance(km: planned.distanceKm), "point.topleft.down.to.point.bottomright.curvepath")
+            tile("Distance", Format.distance(km: planned.distanceKm), "ruler")
             tile("Time", Format.minutes(planned.durationMin), "clock")
             tile("Climb", planned.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—", "arrow.up.right")
         }
@@ -587,37 +576,6 @@ private struct PlanStats: View {
     }
 }
 
-/// An on/off option shown as a capsule: filled in the activity colour when on.
-private struct OptionChip: View {
-    let title: String
-    let systemImage: String
-    @Binding var isOn: Bool
-    let color: Color
-
-    var body: some View {
-        Button {
-            isOn.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isOn ? "checkmark" : systemImage)
-                    .font(.footnote.weight(.bold))
-                    .contentTransition(.symbolEffect(.replace))
-                Text(title).font(.subheadline.weight(.semibold))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .foregroundStyle(isOn ? color : Color.secondary)
-            .background(isOn ? color.opacity(0.16) : Color.primary.opacity(0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(isOn ? color.opacity(0.6) : .clear, lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: isOn)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityValue(isOn ? "On" : "Off")
-    }
-}
-
 /// A small round icon button for the panel header.
 private struct CircleIconButton: View {
     let systemImage: String
@@ -626,16 +584,12 @@ private struct CircleIconButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 38, height: 38)
-                .background(Color.primary.opacity(0.08), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        Button(label, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .tint(tint)
     }
 }
 
@@ -643,8 +597,7 @@ private struct CircleIconButton: View {
 /// to open the full panel.
 private struct PlannerPill: View {
     @Environment(PlannerModel.self) private var model
-    // Read here, not in PlannerView: a change there re-renders the Map, which flashes grey.
-    @Environment(AppServices.self) private var services
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 40
     @Binding var showingSave: Bool
     @Binding var routeName: String
     let onExpand: () -> Void
@@ -654,9 +607,9 @@ private struct PlannerPill: View {
             Button(action: onExpand) {
                 HStack(spacing: 10) {
                     Image(systemName: model.activity.systemImage)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: iconSize, height: iconSize)
                         .background(model.activity.liveColor, in: Circle())
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title).font(.subheadline.weight(.semibold))
@@ -678,30 +631,23 @@ private struct PlannerPill: View {
             .accessibilityLabel("Show planner. \(title). \(subtitle)")
 
             if model.canSave {
-                Button {
+                Button(model.editingRoute == nil ? "Save route" : "Update route",
+                       systemImage: "square.and.arrow.down") {
                     routeName = model.suggestedName
                     showingSave = true
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 30, height: 30)
                 }
+                .labelStyle(.iconOnly)
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.circle)
+                .controlSize(.large)
                 .tint(model.activity.liveColor)
-                .accessibilityLabel(model.editingRoute == nil ? "Save route" : "Update route")
             }
         }
         .padding(.leading, 8)
         .padding(.trailing, model.canSave ? 8 : 16)
-        .frame(height: 56)
+        .padding(.vertical, 8)
+        .frame(minHeight: 56)
         .floatingGlass(in: Capsule())
-        // Hidden while the tab bar is open on this row: out at once as it opens, back only once
-        // it has shrunk, so the two never overlap.
-        .opacity(services.tabBarExpanded ? 0 : 1)
-        .allowsHitTesting(!services.tabBarExpanded)
-        .animation(services.tabBarExpanded ? .easeOut(duration: 0.1) : .easeIn(duration: 0.15).delay(0.25),
-                   value: services.tabBarExpanded)
     }
 
     private var title: String {
@@ -726,9 +672,12 @@ struct Stat: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(value).font(.headline.monospacedDigit())
+                .minimumScaleFactor(0.8)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -741,7 +690,7 @@ struct Banner: View {
             .font(.footnote)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.thinMaterial, in: Capsule())
+            .floatingGlass(in: Capsule(), interactive: false)
             .padding(.top, 4)
     }
 }

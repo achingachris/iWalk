@@ -63,6 +63,7 @@ struct PlannedView: View {
                 }
             }
             .navigationTitle("Planned")
+            .settingsToolbarButton()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Plan a walk", systemImage: "plus") { picking = true }
@@ -101,18 +102,21 @@ private struct NextPlanCard: View {
     @Environment(NetworkMonitor.self) private var network
     @State private var forecast: WeatherSummary?
     @State private var confirmingDelete = false
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .title) private var ringSize: CGFloat = 92
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Image(systemName: plan.activity.systemImage)
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.body.weight(.bold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: iconSize, height: iconSize)
                     .background(RouteStyle.planned, in: Circle())
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Next up").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
-                    Text(plan.routeName).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                    Text(plan.routeName).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
                 }
                 Spacer()
                 Menu {
@@ -124,7 +128,13 @@ private struct NextPlanCard: View {
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle.fill").font(.title2).foregroundStyle(.white.opacity(0.85))
+                    Label("More", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(.white.opacity(0.16), in: Circle())
+                        .contentShape(Circle())
                 }
             }
 
@@ -132,7 +142,7 @@ private struct NextPlanCard: View {
                 let left = plan.start.timeIntervalSince(ctx.date)
                 HStack(spacing: 18) {
                     CountdownRing(progress: progress(at: ctx.date), live: left <= 0)
-                        .frame(width: 92, height: 92)
+                        .frame(width: ringSize, height: ringSize)
                     VStack(alignment: .leading, spacing: 6) {
                         if left > 0 {
                             Text("Starts in").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
@@ -182,15 +192,17 @@ private struct NextPlanCard: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .tint(.white)
-                .foregroundStyle(RouteStyle.planned)
+                .foregroundStyle(Color("NextUpCard"))
                 .disabled(tracking.state != .idle || mirror.isActive)
             }
         }
         .padding(18)
         .background {
+            // Adaptive asset colour (darker in Dark Mode); white text stays above 4.5:1 on both.
             RoundedRectangle(cornerRadius: 24)
-                .fill(Color(red: 0.10, green: 0.36, blue: 0.90))
+                .fill(Color("NextUpCard"))
         }
         .padding(.vertical, 4)
         .task(id: "\(plan.id)-\(network.isOnline)") {
@@ -217,20 +229,22 @@ private struct NextPlanCard: View {
 private struct CountdownRing: View {
     let progress: Double
     let live: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Circle().stroke(.white.opacity(0.2), lineWidth: 10)
+                .accessibilityHidden(true)
             Circle()
                 .trim(from: 0, to: progress)
                 .stroke(Color.yellow,
                         style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.easeInOut(duration: 0.6), value: progress)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: progress)
             Image(systemName: live ? "figure.walk.motion" : "hourglass")
-                .font(.system(size: 28, weight: .semibold))
+                .font(.title.weight(.semibold))
                 .foregroundStyle(.white)
-                .symbolEffect(.pulse, isActive: live)
+                .symbolEffect(.pulse, isActive: live && !reduceMotion)
         }
     }
 }
@@ -238,27 +252,38 @@ private struct CountdownRing: View {
 /// Days, hours, minutes and seconds in tiles; days only when there are any.
 private struct CountdownDigits: View {
     let seconds: TimeInterval
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title) private var tileWidth: CGFloat = 42
 
     var body: some View {
         let s = Int(seconds)
         let parts: [(Int, String)] = (s >= 86400 ? [(s / 86400, "d")] : []) + [((s % 86400) / 3600, "h"), ((s % 3600) / 60, "m"), (s % 60, "s")]
-        HStack(spacing: 5) {
-            ForEach(parts, id: \.1) { value, unit in
-                VStack(spacing: 0) {
-                    Text(String(format: "%02d", value))
-                        .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                        .contentTransition(.numericText(countsDown: true))
-                        .animation(.snappy, value: value)
-                    Text(unit).font(.caption2.weight(.semibold)).opacity(0.7)
-                }
-                .foregroundStyle(.white)
-                .frame(minWidth: 42)
-                .padding(.vertical, 5)
-                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+        // Wraps to two rows at large text sizes instead of overflowing the card.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) { tiles(parts) }
+            Grid(horizontalSpacing: 5, verticalSpacing: 5) {
+                GridRow { tiles(Array(parts.prefix(2))) }
+                GridRow { tiles(Array(parts.dropFirst(2))) }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide)))
+    }
+
+    @ViewBuilder private func tiles(_ parts: [(Int, String)]) -> some View {
+        ForEach(parts, id: \.1) { value, unit in
+            VStack(spacing: 0) {
+                Text(String(format: "%02d", value))
+                    .font(.system(.title, design: .rounded, weight: .bold).monospacedDigit())
+                    .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                    .animation(reduceMotion ? nil : .snappy, value: value)
+                Text(unit).font(.caption2.weight(.semibold)).opacity(0.7)
+            }
+            .foregroundStyle(.white)
+            .frame(minWidth: tileWidth)
+            .padding(.vertical, 5)
+            .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 }
 
@@ -266,16 +291,18 @@ private struct PlanRow: View {
     enum Status { case upcoming, done, missed }
     let plan: PlannedWalk
     let status: Status
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 34
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .bold))
+                .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
+                .frame(width: iconSize, height: iconSize)
                 .background(color, in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(plan.routeName).font(.headline).lineLimit(1)
+                Text(plan.routeName).font(.headline).lineLimit(2)
                 Text("\(plan.start.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute())) · \(Format.distance(km: plan.distanceKm))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -330,15 +357,15 @@ private struct RoutePicker: View {
                     HStack(spacing: 12) {
                         Image(systemName: route.dto.activity.systemImage)
                             .foregroundStyle(RouteStyle.color(RouteColors.index(of: route.id, in: routes)))
-                            .frame(width: 28)
+                            .frame(minWidth: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(route.name).font(.headline)
                             Text("\(Format.distance(km: route.distanceKm)) · \(Format.minutes(route.durationMin))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .foregroundStyle(.primary)
                 }
-                .buttonStyle(.plain)
             }
             .navigationTitle("Which route?")
             .navigationBarTitleDisplayMode(.inline)

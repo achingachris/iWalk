@@ -38,6 +38,7 @@ struct RoutesView: View {
                 }
             }
             .navigationTitle("Routes")
+            .settingsToolbarButton()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     startMenu
@@ -99,6 +100,7 @@ struct RoutesView: View {
 private struct RouteCard: View {
     let route: RouteRecord
     let colorIndex: Int
+    @ScaledMetric(relativeTo: .headline) private var iconWidth: CGFloat = 22
 
     var body: some View {
         let coords = route.coords
@@ -110,10 +112,10 @@ private struct RouteCard: View {
             HStack(spacing: 8) {
                 Image(systemName: route.activity.systemImage)
                     .foregroundStyle(color)
-                    .frame(width: 22)
+                    .frame(width: iconWidth)
                 Text(route.name)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer(minLength: 4)
                 RouteShapeBadge(kind: RouteShapeKind.classify(coords), color: color)
             }
@@ -258,31 +260,9 @@ struct RouteDetailView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 12) {
-                if sync.canStartOnWatch {
-                    Button {
-                        Task { await startOnWatch(dto) }
-                    } label: {
-                        Label(watchStart == .starting ? "Starting…" : "Start on Watch", systemImage: "applewatch")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button {
-                        startOnPhone(dto)
-                    } label: {
-                        Label("Start on iPhone", systemImage: "iphone")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button {
-                        startOnPhone(dto)
-                    } label: {
-                        Label("Start \(dto.activity.title.lowercased())", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { startButtons(dto) }
+                VStack(spacing: 8) { startButtons(dto) }
             }
             .controlSize(.large)
             .disabled(busy)
@@ -290,6 +270,33 @@ struct RouteDetailView: View {
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    @ViewBuilder private func startButtons(_ dto: RouteDTO) -> some View {
+        if sync.canStartOnWatch {
+            Button {
+                Task { await startOnWatch(dto) }
+            } label: {
+                Label(watchStart == .starting ? "Starting…" : "Start on Watch", systemImage: "applewatch")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button {
+                startOnPhone(dto)
+            } label: {
+                Label("Start on iPhone", systemImage: "iphone")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        } else {
+            Button {
+                startOnPhone(dto)
+            } label: {
+                Label("Start \(dto.activity.title.lowercased())", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+        }
     }
 
     private func startOnPhone(_ dto: RouteDTO) {

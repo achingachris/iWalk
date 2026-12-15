@@ -55,7 +55,7 @@ struct OfflineMapView: View {
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(.regularMaterial, in: Capsule())
+                .floatingGlass(in: Capsule(), interactive: false)
                 .padding(8)
         }
         .accessibilityElement(children: .ignore)

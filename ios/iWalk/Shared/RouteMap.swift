@@ -62,8 +62,10 @@ struct RouteMap: View {
                 }
                 ForEach(moments) { moment in
                     Annotation("", coordinate: moment.coordinate.clCoordinate, anchor: .bottom) {
-                        MomentPinView(moment: moment)
-                            .onTapGesture { onMoment?(moment.id) }
+                        Button { onMoment?(moment.id) } label: {
+                            MomentPinView(moment: moment)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 if let highlight {
@@ -100,6 +102,7 @@ struct RouteMap: View {
 /// A round photo (or an icon for voice notes and notes) on a small stem.
 struct MomentPinView: View {
     let moment: MomentPin
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 38
 
     var body: some View {
         VStack(spacing: 0) {
@@ -113,16 +116,18 @@ struct MomentPinView: View {
                         .padding(2.5)
                 } else {
                     Image(systemName: moment.systemImage)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.subheadline.bold())
                         .foregroundStyle(RouteStyle.walked)
                 }
             }
-            .frame(width: 38, height: 38)
+            .frame(width: size, height: size)
             .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
             Triangle().fill(.white).frame(width: 10, height: 6)
         }
+        // At least 44 pt to tap, whatever the pin's drawn size.
+        .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
+        .contentShape(Rectangle())
         .accessibilityLabel("Moment")
-        .accessibilityAddTraits(.isButton)
     }
 
     private nonisolated struct Triangle: Shape {

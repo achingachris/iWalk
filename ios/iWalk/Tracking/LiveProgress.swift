@@ -50,6 +50,10 @@ struct LiveDashboard: View {
     @State private var banner: String?
     @State private var cheer = 0
     @State private var reachedHere = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Room for the pages; grows with the text size.
+    @ScaledMetric(relativeTo: .title) private var pageHeight: CGFloat = 196
+    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 34
 
     enum Page: String, CaseIterable, Identifiable {
         case progress = "Progress", terrain = "Terrain", pace = "Pace"
@@ -87,7 +91,7 @@ struct LiveDashboard: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 196)
+            .frame(height: pageHeight)
             pagePicker
             chips
         }
@@ -95,7 +99,7 @@ struct LiveDashboard: View {
             if let banner {
                 MilestoneBanner(text: banner, color: data.activity.liveColor)
                     .offset(y: 40)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
         }
         .sensoryFeedback(.success, trigger: cheer)
@@ -121,7 +125,7 @@ struct LiveDashboard: View {
         if let key = data.walkKey { Milestones.reached[key] = step }
         let message = text ?? ["", "A quarter done", "Halfway there!", "Three quarters done", "Route complete!"][min(step, 4)]
         cheer += 1
-        withAnimation(.spring(duration: 0.45, bounce: 0.4)) { banner = message }
+        withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.45, bounce: 0.4)) { banner = message }
         Task {
             try? await Task.sleep(for: .seconds(3.2))
             withAnimation(.easeOut) { if banner == message { banner = nil } }
@@ -131,9 +135,9 @@ struct LiveDashboard: View {
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: data.activity.systemImage)
-                .font(.system(size: 16, weight: .bold))
+                .font(.callout.bold())
                 .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
+                .frame(width: iconSize, height: iconSize)
                 .background(data.activity.liveColor, in: Circle())
             Text(data.title).font(.headline).lineLimit(1)
             LivePill()
@@ -143,27 +147,12 @@ struct LiveDashboard: View {
     }
 
     private var pagePicker: some View {
-        HStack(spacing: 6) {
+        Picker("Dashboard page", selection: $page.animation(reduceMotion ? nil : .snappy)) {
             ForEach(pages) { p in
-                Button {
-                    withAnimation(.snappy) { page = p }
-                } label: {
-                    Label(p.rawValue, systemImage: p.icon)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(page == p ? Color.white : Color.secondary)
-                        .background {
-                            if page == p {
-                                Capsule().fill(data.activity.liveColor)
-                            } else {
-                                Capsule().fill(Color.primary.opacity(0.06))
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
+                Label(p.rawValue, systemImage: p.icon).tag(p)
             }
         }
+        .pickerStyle(.segmented)
     }
 
     private var chips: some View {
@@ -180,15 +169,16 @@ struct LiveDashboard: View {
 /// The ring with % done, the time, km left and the finish time, then the route as a bar.
 private struct ProgressPage: View {
     let data: LiveData
+    @ScaledMetric(relativeTo: .largeTitle) private var ringSize: CGFloat = 128
 
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 18) {
-                ProgressRing(data: data).frame(width: 128, height: 128)
+                ProgressRing(data: data).frame(width: min(ringSize, 180), height: min(ringSize, 180))
                 VStack(alignment: .leading, spacing: 4) {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         Text(Format.duration(data.elapsed(ctx.date)))
-                            .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold).monospacedDigit())
                             .contentTransition(.numericText())
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
@@ -216,7 +206,7 @@ private struct ProgressPage: View {
             }
             if let fraction = data.fraction, let total = data.totalKm {
                 JourneyBar(fraction: fraction, totalKm: total, color: data.activity.liveColor, icon: data.activity.systemImage)
-                    .frame(height: 40)
+                    .frame(height: 40)   // a drawing, not text
             }
         }
     }
@@ -428,6 +418,7 @@ enum LivePace {
 
 private struct ProgressRing: View {
     let data: LiveData
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let value = data.fraction ?? data.doneKm.truncatingRemainder(dividingBy: 1)
@@ -441,7 +432,7 @@ private struct ProgressRing: View {
                     .stroke(color,
                             style: StrokeStyle(lineWidth: 16, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(.spring(duration: 0.9), value: value)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.9), value: value)
                 if data.fraction != nil {
                     // Quarter marks, lit once passed.
                     ForEach(1..<4, id: \.self) { q in
@@ -455,13 +446,17 @@ private struct ProgressRing: View {
                 VStack(spacing: -2) {
                     if let fraction = data.fraction {
                         Text("\(Int((fraction * 100).rounded(.down)))%")
-                            .font(.system(size: 34, weight: .heavy, design: .rounded).monospacedDigit())
+                            .font(.system(.title, design: .rounded, weight: .heavy).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
                             .contentTransition(.numericText())
                             .animation(.snappy, value: Int(fraction * 100))
                         Text("done").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     } else {
                         Text(String(format: "%.2f", data.doneKm))
-                            .font(.system(size: 30, weight: .heavy, design: .rounded).monospacedDigit())
+                            .font(.system(.title2, design: .rounded, weight: .heavy).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
                         Text("km").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     }
                 }
@@ -481,6 +476,7 @@ private struct JourneyBar: View {
     let totalKm: Double
     let color: Color
     let icon: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -490,7 +486,7 @@ private struct JourneyBar: View {
                 Capsule().fill(Color.primary.opacity(0.08)).frame(height: 12)
                 Capsule().fill(color)
                     .frame(width: max(12, x), height: 12)
-                    .animation(.spring(duration: 0.9), value: fraction)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.9), value: fraction)
                 let step = totalKm > 20 ? 5.0 : 1.0
                 ForEach(Array(stride(from: step, to: totalKm, by: step)), id: \.self) { km in
                     Capsule()
@@ -510,13 +506,13 @@ private struct JourneyBar: View {
                     .foregroundStyle(fraction >= 1 ? Color.green : Color.secondary)
                     .offset(x: width - 12, y: -17)
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.caption.bold())
                     .foregroundStyle(.white)
                     .frame(width: 28, height: 28)
                     .background(Circle().fill(color))
                     .overlay(Circle().stroke(.white, lineWidth: 2))
                     .offset(x: min(max(x - 14, 0), width - 28))
-                    .animation(.spring(duration: 0.9), value: fraction)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.9), value: fraction)
             }
             .frame(maxHeight: .infinity)
         }
@@ -526,6 +522,7 @@ private struct JourneyBar: View {
 
 private struct LivePill: View {
     @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 4) {
@@ -535,7 +532,10 @@ private struct LivePill: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(Color.red.opacity(0.12), in: Capsule())
-        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = true } }
+        .onAppear {
+            // A steady dot with Reduce Motion on.
+            if reduceMotion { on = true } else { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = true } }
+        }
     }
 }
 
@@ -585,6 +585,7 @@ private struct LiveChip: View {
 /// Heart rate with a heart that beats at your rate and a colour for the effort.
 private struct HeartChip: View {
     let bpm: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var zone: (name: String, color: Color) {
         guard let bpm else { return ("Heart", .pink) }
@@ -601,7 +602,7 @@ private struct HeartChip: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Image(systemName: "heart.fill")
-                    .symbolEffect(.bounce, options: .repeat(.continuous).speed(max(0.5, (bpm ?? 60) / 60)), isActive: bpm != nil)
+                    .symbolEffect(.bounce, options: .repeat(.continuous).speed(max(0.5, (bpm ?? 60) / 60)), isActive: bpm != nil && !reduceMotion)
                 Text(bpm == nil ? "Heart" : zone.name)
             }
             .font(.caption2.weight(.semibold))
@@ -622,10 +623,11 @@ private struct MilestoneBanner: View {
     let text: String
     let color: Color
     @State private var burst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            ForEach(0..<14, id: \.self) { i in
+            ForEach(0..<(reduceMotion ? 0 : 14), id: \.self) { i in
                 let angle = Double(i) / 14 * 2 * .pi
                 Image(systemName: i.isMultiple(of: 2) ? "sparkle" : "circle.fill")
                     .font(.system(size: i.isMultiple(of: 2) ? 14 : 6))
@@ -712,6 +714,7 @@ private struct KmMarker: View {
 struct WalkerDot: View {
     let color: Color
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -719,6 +722,9 @@ struct WalkerDot: View {
             Circle().fill(.white).frame(width: 20, height: 20)
             Circle().fill(color).frame(width: 14, height: 14)
         }
-        .onAppear { withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true } }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true }
+        }
     }
 }

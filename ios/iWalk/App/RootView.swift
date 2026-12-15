@@ -25,16 +25,16 @@ struct RootView: View {
     var body: some View {
         @Bindable var services = services
         TabView(selection: $services.selectedTab) {
-            Tab(value: AppServices.Tab.plan) { PlannerView().floatingTabContent() }
-            Tab(value: AppServices.Tab.routes) { RoutesView().floatingTabContent() }
-            Tab(value: AppServices.Tab.planned) { PlannedView().floatingTabContent() }
-            Tab(value: AppServices.Tab.history) { HistoryView().floatingTabContent() }
-            Tab(value: AppServices.Tab.stats) { StatsView().floatingTabContent() }
-            Tab(value: AppServices.Tab.settings) { SettingsView().floatingTabContent() }
+            tab(.plan) { PlannerView() }
+            tab(.routes) { RoutesView() }
+            tab(.planned) { PlannedView() }
+            tab(.history) { HistoryView() }
+                .badge(pendingReviews.count)
+            tab(.stats) { StatsView() }
         }
-        .overlay(alignment: .bottomTrailing) {
-            FloatingTabBar(selection: $services.selectedTab, badge: pendingReviews.count,
-                           expanded: $services.tabBarExpanded)
+        .minimizingTabBarOnScroll()
+        .sheet(isPresented: $services.showingSettings) {
+            SettingsView()
         }
         .fullScreenCover(isPresented: .constant(tracking.state != .idle || mirror.isActive)) {
             LiveWorkoutView()
@@ -65,14 +65,20 @@ struct RootView: View {
         let unreviewed: Int
         let online: Bool
     }
+
+    private func tab<Content: View>(_ tab: AppServices.Tab,
+                                    @ViewBuilder content: () -> Content) -> Tab<AppServices.Tab, Content, DefaultTabLabel> {
+        Tab(tab.title, systemImage: tab.systemImage, value: tab, content: content)
+    }
 }
 
 private extension View {
-    /// Hides the system tab bar (the floating one replaces it) and keeps the bottom free for it.
-    func floatingTabContent() -> some View {
-        toolbarVisibility(.hidden, for: .tabBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: FloatingTabBar.reservedHeight)
-            }
+    /// On iOS 26 and later the tab bar shrinks while scrolling down, as in Music and News.
+    @ViewBuilder func minimizingTabBarOnScroll() -> some View {
+        if #available(iOS 26, *) {
+            tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
     }
 }

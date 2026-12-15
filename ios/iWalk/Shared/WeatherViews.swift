@@ -15,6 +15,7 @@ struct WalkWeatherRow: View {
     @Environment(NetworkMonitor.self) private var network
     @State private var hours: [WeatherService.Hour]?
     @State private var failed = false
+    @ScaledMetric(relativeTo: .title) private var symbolWidth: CGFloat = 40
 
     var body: some View {
         Group {
@@ -23,7 +24,7 @@ struct WalkWeatherRow: View {
                     Image(systemName: summary.symbol)
                         .symbolRenderingMode(.multicolor)
                         .font(.title)
-                        .frame(width: 40)
+                        .frame(width: symbolWidth)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(summary.condition.title) · \(summary.temperatureText)")
                             .font(.subheadline.weight(.semibold))
@@ -184,6 +185,7 @@ struct ForecastSheet: View {
     @State private var eventShown = false
     @State private var reminderMessage: String?
     @State private var remindBefore = 30
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -204,7 +206,7 @@ struct ForecastSheet: View {
                                     ForEach(best, id: \.self) { time in
                                         BestTimeChip(time: time, hours: Weather.window(hours, start: time, minutes: target.durationMin),
                                                      selected: Calendar.current.isDate(time, equalTo: start, toGranularity: .hour)) {
-                                            withAnimation(.snappy) { start = time }
+                                            withAnimation(reduceMotion ? nil : .snappy) { start = time }
                                         }
                                     }
                                 }
@@ -229,7 +231,7 @@ struct ForecastSheet: View {
                     Section("That day, hour by hour") {
                         HourStrip(hours: hours.filter { Calendar.current.isDate($0.time, inSameDayAs: start) },
                                   start: start, durationMin: target.durationMin) { time in
-                            withAnimation(.snappy) { start = time }
+                            withAnimation(reduceMotion ? nil : .snappy) { start = time }
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
                     }
@@ -420,8 +422,11 @@ private struct BestTimeChip: View {
             .overlay {
                 if selected { RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: 1.5) }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -431,6 +436,9 @@ private struct HourStrip: View {
     let start: Date
     let durationMin: Double
     let onPick: (Date) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 46
+    @ScaledMetric(relativeTo: .body) private var symbolHeight: CGFloat = 22
 
     var body: some View {
         let window = Set(Weather.window(hours, start: start, minutes: durationMin).map(\.time))
@@ -445,19 +453,23 @@ private struct HourStrip: View {
                                     .foregroundStyle(.secondary)
                                 Image(systemName: hour.condition.symbol(isDay: hour.isDay))
                                     .symbolRenderingMode(.multicolor)
-                                    .frame(height: 22)
+                                    .frame(height: symbolHeight)
                                 Text(Weather.temperature(hour.temperature))
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                 Text(hour.precipitationChance.map { "\(Int($0))%" } ?? " ")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.blue)
                             }
-                            .frame(width: 46)
+                            .frame(minWidth: columnWidth, minHeight: 44)
                             .padding(.vertical, 6)
                             .background(window.contains(hour.time) ? Color.accentColor.opacity(0.18) : .clear,
                                         in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(window.contains(hour.time) ? .isSelected : [])
+                        .accessibilityHint("Starts the walk at this hour")
                         .id(hour.time)
                     }
                 }
@@ -469,7 +481,7 @@ private struct HourStrip: View {
 
     private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
         guard let first = hours.first(where: { $0.time >= start.addingTimeInterval(-3599) }) else { return }
-        if animated {
+        if animated && !reduceMotion {
             withAnimation { proxy.scrollTo(first.time, anchor: .leading) }
         } else {
             proxy.scrollTo(first.time, anchor: .leading)

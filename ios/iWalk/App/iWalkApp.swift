@@ -57,7 +57,7 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// Long-lived app services, shared through the environment.
 @Observable
 final class AppServices {
-    enum Tab: Hashable { case plan, routes, planned, history, stats, settings }
+    enum Tab: Hashable { case plan, routes, planned, history, stats }
 
     let container: ModelContainer
     let health = HKHealthStore()
@@ -71,8 +71,8 @@ final class AppServices {
     let healthImporter: HealthImporter
 
     var selectedTab: Tab = .plan
-    /// The floating tab bar is open, so things on its row (the planner pill) step aside.
-    var tabBarExpanded = false
+    /// Settings is shown as a sheet from the gear button in each tab.
+    var showingSettings = false
     /// The Routes tab's navigation stack, so other tabs can open a route's details.
     var routesPath: [UUID] = []
 

@@ -120,7 +120,7 @@ private struct MomentsPresentations: ViewModifier {
                     moments.add(.audio, to: session, in: context, file: try? MediaStore.importFile(at: url, move: true),
                                 at: .now, durationS: duration)
                 }
-                .presentationDetents([.height(320)])
+                .presentationDetents([.height(320), .large])
             }
             .sheet(isPresented: $moments.noteShown) {
                 NoteEditor(text: "") { text in moments.add(.note, to: session, in: context, text: text, at: .now) }
@@ -151,6 +151,8 @@ struct MomentsSection: View {
                     ForEach(visual) { item in
                         Button { moments.viewing = item } label: { tile(item) }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(item.kind == .video ? "Video" : "Photo")
+                            .accessibilityValue(item.capturedAt.formatted(date: .omitted, time: .shortened))
                             .contextMenu { deleteButton(item) }
                     }
                 }
@@ -251,6 +253,7 @@ struct MomentsSection: View {
                                 SuggestionThumb(asset: asset)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(asset.mediaType == .video ? "Add video" : "Add photo")
                         }
                     }
                 }
@@ -381,13 +384,14 @@ final class WalkPhotoSuggestions {
 private struct SuggestionThumb: View {
     let asset: PHAsset
     @State private var image: UIImage?
+    @ScaledMetric private var size: CGFloat = 72
 
     var body: some View {
         ZStack {
             Color(.tertiarySystemFill)
             if let image { Image(uiImage: image).resizable().scaledToFill() }
         }
-        .frame(width: 72, height: 72)
+        .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(alignment: .topTrailing) {
             Image(systemName: "plus.circle.fill")
@@ -458,12 +462,13 @@ struct VoiceNoteSheet: View {
     let onSave: (URL, TimeInterval) -> Void
     @State private var recorder = VoiceRecorder()
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .largeTitle) private var recordButtonSize: CGFloat = 64
 
     var body: some View {
         VStack(spacing: 22) {
             Text(recorder.isRecording ? "Recording" : "Voice note").font(.headline)
             Text(Format.duration(recorder.elapsed))
-                .font(.system(size: 40, weight: .semibold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                 .monospacedDigit()
             Capsule()
                 .fill(Color(.tertiarySystemFill))
@@ -483,7 +488,7 @@ struct VoiceNoteSheet: View {
                 }
             } label: {
                 Image(systemName: recorder.isRecording ? "stop.circle.fill" : "record.circle")
-                    .font(.system(size: 64))
+                    .font(.system(size: recordButtonSize))
                     .foregroundStyle(.red)
             }
             .accessibilityLabel(recorder.isRecording ? "Stop and save" : "Start recording")
@@ -605,7 +610,7 @@ struct LiveCaptureBar: View {
                     .foregroundStyle(.green)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
+                    .floatingGlass(in: Capsule(), interactive: false)
                     .accessibilityLabel("\(saved) moments saved")
             }
         }
@@ -624,19 +629,18 @@ struct LiveCaptureBar: View {
             VoiceNoteSheet { url, duration in
                 save(.audio, file: try? MediaStore.importFile(at: url, move: true), durationS: duration)
             }
-            .presentationDetents([.height(320)])
+            .presentationDetents([.height(320), .large])
         }
     }
 
     private func captureButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 44, height: 44)
-                .background(.regularMaterial, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        Button(title, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.semibold))
+            .frame(minWidth: 44, minHeight: 44)
+            .glassButtonStyle()
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
     }
 
     private func save(_ kind: WalkMedia.Kind, file: String?, durationS: Double? = nil) {

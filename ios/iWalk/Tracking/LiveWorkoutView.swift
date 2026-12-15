@@ -76,11 +76,14 @@ private struct PhoneTrackingView: View {
             .overlay(alignment: .bottomTrailing) {
                 HStack {
                     if showsMap { MapLookMenu() }
-                    Button(plainBackground ? "Map" : "Plain", systemImage: plainBackground ? "map" : "scribble") {
+                    Button(plainBackground ? "Show map" : "Show route only",
+                           systemImage: plainBackground ? "map" : "point.topleft.down.to.point.bottomright.curvepath") {
                         plainBackground.toggle()
                     }
-                    .buttonStyle(.bordered)
-                    .background(.regularMaterial, in: Capsule())
+                    .labelStyle(.iconOnly)
+                    .glassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
                 }
                 .padding()
                 .padding(.bottom, 24)
@@ -91,17 +94,18 @@ private struct PhoneTrackingView: View {
                 if let error = tracking.lastError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
-                Button(role: .destructive) {
+                // Finishing saves the walk, so it isn't styled as destructive; Discard in the dialog is.
+                Button {
                     confirmingStop = true
                 } label: {
-                    Label(tracking.state == .saving ? "Saving…" : "Finish", systemImage: "stop.fill")
+                    Label(tracking.state == .saving ? "Saving…" : "Finish", systemImage: "flag.checkered")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .tint(.red)
+                .tint(tracking.activity.liveColor)
                 .controlSize(.large)
                 .disabled(tracking.state != .running)
             }
@@ -173,7 +177,7 @@ private struct MirroredView: View {
                         .foregroundStyle(mirror.isConnected ? Color.primary : Color.orange)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(.regularMaterial, in: Capsule())
+                        .floatingGlass(in: Capsule(), interactive: false)
                     if mirror.latest?.offRoute == true {
                         Banner(text: "Off route", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     }
