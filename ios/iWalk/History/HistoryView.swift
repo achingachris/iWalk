@@ -167,14 +167,15 @@ private struct SessionRow: View {
     @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             Image(systemName: session.activity.systemImage).font(.title2).frame(width: iconWidth)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).font(.headline)
                 Text("\(session.start.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: session.distanceKm)) · \(Format.duration(session.end.timeIntervalSince(session.start)))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     Label(session.source.title, systemImage: session.source.systemImage)
                     if !session.hasMap {
                         Label("No map", systemImage: "map")
@@ -198,7 +199,7 @@ private struct SessionRow: View {
                         .foregroundStyle(.orange)
                 }
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             FavoriteButton(isFavorite: $session.isFavorite)
         }
     }
@@ -271,9 +272,10 @@ private struct HealthOnlyRow: View {
         let activity = ActivityKind(workoutActivityType: workout.workoutActivityType)
         let km = workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
             .sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo)) ?? 0
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             Image(systemName: activity.systemImage).font(.title2).frame(width: iconWidth)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity.title).font(.headline)
                 Text("\(workout.startDate.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: km)) · \(Format.duration(workout.duration))")

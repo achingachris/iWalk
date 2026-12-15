@@ -104,21 +104,26 @@ private struct NextPlanCard: View {
     @State private var confirmingDelete = false
     @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 40
     @ScaledMetric(relativeTo: .title) private var ringSize: CGFloat = 92
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: plan.activity.systemImage)
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: iconSize, height: iconSize)
-                    .background(RouteStyle.planned, in: Circle())
-                    .accessibilityHidden(true)
+            AdaptiveStack(spacing: 10) {
+                // Decorative; at accessibility text sizes the room goes to the text.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: plan.activity.systemImage)
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: iconSize, height: iconSize)
+                        .background(RouteStyle.planned, in: Circle())
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Next up").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
-                    Text(plan.routeName).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
+                    Text(plan.routeName).font(.title3.bold()).foregroundStyle(.white).lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
                     if let route {
                         Button("Open route", systemImage: "map") {
@@ -140,7 +145,7 @@ private struct NextPlanCard: View {
 
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let left = plan.start.timeIntervalSince(ctx.date)
-                HStack(spacing: 18) {
+                AdaptiveStack(spacing: 18) {
                     CountdownRing(progress: progress(at: ctx.date), live: left <= 0)
                         .frame(width: ringSize, height: ringSize)
                     VStack(alignment: .leading, spacing: 6) {
@@ -156,7 +161,7 @@ private struct NextPlanCard: View {
                 }
             }
 
-            HStack(spacing: 14) {
+            AdaptiveStack(spacing: 14) {
                 Label(plan.start.formatted(.dateTime.weekday(.wide).hour().minute()), systemImage: "calendar")
                 Label(Format.distance(km: plan.distanceKm), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                 Label(Format.minutes(plan.durationMin), systemImage: "clock")
@@ -167,7 +172,7 @@ private struct NextPlanCard: View {
 
             if let forecast {
                 let advice = forecast.advice
-                HStack(spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     Image(systemName: forecast.symbol).symbolRenderingMode(.multicolor).font(.title2)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(forecast.condition.title) · \(forecast.temperatureText)"
@@ -294,7 +299,7 @@ private struct PlanRow: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 34
 
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
@@ -307,7 +312,7 @@ private struct PlanRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(trailing)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(color)

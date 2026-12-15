@@ -160,12 +160,23 @@ struct ForecastButton: View {
             .contentShape(Rectangle())
             }
         }
-        .buttonStyle(.plain)
+        .forecastButtonStyle(compact: compact)
         .task(id: "\(target.id)-\(network.isOnline)") {
             guard network.isOnline else { return }
             now = try? await WeatherService.shared.forecast(at: target.start).first
         }
         .sheet(isPresented: $showing) { ForecastSheet(target: target) }
+    }
+}
+
+private extension View {
+    /// Compact: a standard bordered capsule, for a row of buttons. Full: plain, as a list row.
+    @ViewBuilder func forecastButtonStyle(compact: Bool) -> some View {
+        if compact {
+            buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+        } else {
+            buttonStyle(.plain)
+        }
     }
 }
 

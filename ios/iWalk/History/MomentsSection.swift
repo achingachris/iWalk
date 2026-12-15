@@ -578,7 +578,7 @@ struct MomentViewer: View {
                     }
                 }
             }
-            .toolbarBackground(.visible, for: .navigationBar)
+            .legacyVisibleNavigationBar()
             .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationTitle(media.capturedAt.formatted(date: .abbreviated, time: .shortened))
             .navigationBarTitleDisplayMode(.inline)
@@ -614,6 +614,7 @@ struct LiveCaptureBar: View {
                     .accessibilityLabel("\(saved) moments saved")
             }
         }
+        .glassGroup()
         .fullScreenCover(isPresented: $cameraShown) {
             CameraPicker { result in
                 cameraShown = false

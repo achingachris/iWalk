@@ -91,6 +91,7 @@ private struct PhoneTrackingView: View {
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
                 }
+                .glassGroup()
                 .padding()
                 .padding(.bottom, 24)
             }

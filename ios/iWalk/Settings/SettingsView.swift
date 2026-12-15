@@ -17,7 +17,7 @@ struct SettingsView: View {
                     Picker("Theme", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveSegmentedPicker()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }

@@ -56,7 +56,7 @@ struct ShareWalkSheet: View {
                     Picker("Format", selection: $format) {
                         ForEach(CardFormat.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveSegmentedPicker()
 
                     card
                         .frame(width: format.size.width, height: format.size.height)

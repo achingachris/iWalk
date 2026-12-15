@@ -152,7 +152,7 @@ struct LiveDashboard: View {
                 Label(p.rawValue, systemImage: p.icon).tag(p)
             }
         }
-        .pickerStyle(.segmented)
+        .adaptiveSegmentedPicker()
     }
 
     private var chips: some View {
@@ -450,7 +450,7 @@ private struct ProgressRing: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                             .contentTransition(.numericText())
-                            .animation(.snappy, value: Int(fraction * 100))
+                            .animation(reduceMotion ? nil : .snappy, value: Int(fraction * 100))
                         Text("done").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     } else {
                         Text(String(format: "%.2f", data.doneKm))

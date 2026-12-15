@@ -109,14 +109,15 @@ private struct RouteCard: View {
             RouteThumbnail(id: route.id, updatedAt: route.updatedAt, coords: coords, colorIndex: colorIndex)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 8) {
+            AdaptiveStack(spacing: 8) {
                 Image(systemName: route.activity.systemImage)
                     .foregroundStyle(color)
                     .frame(width: iconWidth)
                 Text(route.name)
                     .font(.headline)
                     .lineLimit(2)
-                Spacer(minLength: 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 RouteShapeBadge(kind: RouteShapeKind.classify(coords), color: color)
             }
             Text([Format.distance(km: route.distanceKm), Format.minutes(route.durationMin),

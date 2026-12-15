@@ -154,6 +154,8 @@ struct PlannerView: View {
             if selected == nil && panelExpanded {
                 PlannerPanel(showingSave: $showingSave, routeName: $routeName, onCollapse: collapsePanel)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+                    // At most 70% of the screen, so some map stays visible; taller content scrolls.
+                    .containerRelativeFrame(.vertical, alignment: .bottom) { length, _ in length * 0.7 }
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -298,7 +300,7 @@ private struct SavedRouteCard: View {
             .disabled(busy)
         }
         .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 20), interactive: false)
         .padding(.horizontal)
         .padding(.bottom, 8)
     }
@@ -367,11 +369,37 @@ private struct PlannerPanel: View {
     @AppStorage("showSavedRoutes") private var showSaved = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 42
+    @ScaledMetric(relativeTo: .caption) private var chartHeight: CGFloat = 64
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var color: Color { model.activity.liveColor }
     private var hasPoints: Bool { !model.waypoints.isEmpty }
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+        }
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 26), interactive: false)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .animation(reduceMotion ? nil : .snappy, value: model.planned == nil)
+        .animation(reduceMotion ? nil : .snappy, value: hasPoints)
+        // Swipe down to minimize. Off at accessibility text sizes, where the panel may scroll
+        // instead; the chevron button still minimizes it.
+        .simultaneousGesture(collapseDrag, including: typeSize.isAccessibilitySize ? .subviews : .all)
+    }
+
+    private var collapseDrag: some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { value in
+            // Down, and mostly down, so scrubbing the elevation chart doesn't minimize it.
+            if value.translation.height > 50, value.translation.height > abs(value.translation.width) * 2 {
+                onCollapse()
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             activityPicker
@@ -381,17 +409,14 @@ private struct PlannerPanel: View {
                 PlanStats(planned: planned, color: color)
                 if let elevation = planned.elevation, let interval = planned.elevationIntervalM {
                     ElevationChart(elevation: elevation, intervalM: interval, color: color, compact: true)
-                        .frame(height: 64)
+                        .frame(height: chartHeight)
                 }
-                HStack(spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     if let start = planned.coords.first {
                         ForecastButton(target: ForecastTarget(
                             name: model.editingRoute?.name ?? model.suggestedName, activity: model.activity,
                             start: start, distanceKm: planned.distanceKm, durationMin: planned.durationMin,
                             routeId: model.editingRoute?.id), compact: true)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 50)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
                             .tint(color)
                     }
                     saveButton
@@ -403,32 +428,22 @@ private struct PlannerPanel: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-        .animation(reduceMotion ? nil : .snappy, value: model.planned == nil)
-        .animation(reduceMotion ? nil : .snappy, value: hasPoints)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 20).onEnded { value in
-                // Down, and mostly down, so scrubbing the elevation chart doesn't minimize it.
-                if value.translation.height > 50, value.translation.height > abs(value.translation.width) * 2 {
-                    onCollapse()
-                }
-            }
-        )
     }
 
     // MARK: Header: what you're planning, and how far along
 
     private var header: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 12) {
-                Image(systemName: model.activity.systemImage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: iconSize, height: iconSize)
-                    .background(color, in: Circle())
-                    .accessibilityHidden(true)
+            AdaptiveStack(spacing: 12) {
+                // Decorative; at accessibility text sizes the room goes to the text.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: model.activity.systemImage)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: iconSize, height: iconSize)
+                        .background(color, in: Circle())
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).lineLimit(2)
                     HStack(spacing: 6) {
@@ -438,7 +453,7 @@ private struct PlannerPanel: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     if hasPoints {
                         CircleIconButton(systemImage: "arrow.uturn.backward", label: "Undo last point") {
@@ -482,13 +497,13 @@ private struct PlannerPanel: View {
                 Text(kind.title).tag(kind)
             }
         }
-        .pickerStyle(.segmented)
+        .adaptiveSegmentedPicker()
         .sensoryFeedback(.selection, trigger: model.activity)
     }
 
     private var options: some View {
         @Bindable var model = model
-        return HStack(spacing: 8) {
+        return AdaptiveStack(spacing: 8) {
             Toggle(isOn: $model.isLoop) {
                 Label("Loop", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -497,7 +512,6 @@ private struct PlannerPanel: View {
                 Label("My routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
             }
             .accessibilityLabel("Show saved routes")
-            Spacer(minLength: 0)
         }
         .toggleStyle(.button)
         .buttonStyle(.bordered)
@@ -510,7 +524,7 @@ private struct PlannerPanel: View {
     // MARK: Empty state and saving
 
     private var hint: some View {
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             Image(systemName: "hand.tap.fill")
                 .font(.title3)
                 .foregroundStyle(color)
@@ -552,7 +566,7 @@ private struct PlanStats: View {
     let color: Color
 
     var body: some View {
-        HStack(spacing: 8) {
+        AdaptiveStack(spacing: 8) {
             tile("Distance", Format.distance(km: planned.distanceKm), "ruler")
             tile("Time", Format.minutes(planned.durationMin), "clock")
             tile("Climb", planned.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—", "arrow.up.right")

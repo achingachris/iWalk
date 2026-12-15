@@ -26,6 +26,44 @@ extension AppServices.Tab: CaseIterable, Identifiable {
     }
 }
 
+/// Segmented at standard text sizes; a menu at accessibility sizes, where segments can't grow
+/// with the text and push the screen wider than the display.
+private struct AdaptivePickerStyle: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.menu)
+        } else {
+            content.pickerStyle(.segmented)
+        }
+    }
+}
+
+extension View {
+    /// Use on a `Picker` instead of `.pickerStyle(.segmented)`.
+    func adaptiveSegmentedPicker() -> some View { modifier(AdaptivePickerStyle()) }
+}
+
+/// A row that becomes a column at accessibility text sizes, so its text gets the full width
+/// instead of wrapping a word (or a syllable) per line. Apple's Dynamic Type guidance: stack
+/// horizontally arranged content vertically at the larger sizes.
+/// Don't put a `Spacer` inside: in the column it would stretch vertically. Give the flexible
+/// child `.frame(maxWidth: .infinity, alignment: .leading)` instead.
+struct AdaptiveStack<Content: View>: View {
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat?
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
+    }
+}
+
 extension View {
     /// Liquid Glass on iOS 26 and later, a material before. For controls that float over content.
     /// Pass `interactive: false` for labels and banners that can't be tapped.
@@ -35,6 +73,26 @@ extension View {
         } else {
             background(.regularMaterial, in: shape)
                 .overlay(shape.stroke(.primary.opacity(0.08), lineWidth: 0.5))
+        }
+    }
+
+    /// Groups neighbouring glass controls on iOS 26 and later, so their glass blends and morphs
+    /// together instead of stacking (Apple's "Adopting Liquid Glass"). Does nothing before.
+    @ViewBuilder func glassGroup(spacing: CGFloat? = nil) -> some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+    }
+
+    /// The bar background a dark full-screen viewer needs before iOS 26. From iOS 26 the system's
+    /// scroll edge effect keeps the bar legible, and Liquid Glass bars shouldn't get a custom background.
+    @ViewBuilder func legacyVisibleNavigationBar() -> some View {
+        if #available(iOS 26, *) {
+            self
+        } else {
+            toolbarBackground(.visible, for: .navigationBar)
         }
     }
 

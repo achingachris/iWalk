@@ -11,6 +11,7 @@ struct StatsView: View {
     @Query(sort: \SessionRecord.start) private var sessions: [SessionRecord]
     @Query private var routes: [RouteRecord]
     @Environment(AppServices.self) private var services
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("statsPeriod") private var period: StatsPeriod = .month
     @AppStorage("statsActivity") private var activityRaw = "all"
     @State private var details = StatsDetails.shared
@@ -76,14 +77,14 @@ struct StatsView: View {
             Picker("Period", selection: $period) {
                 ForEach(StatsPeriod.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .adaptiveSegmentedPicker()
             Picker("Activity", selection: $activityRaw) {
                 Label("All", systemImage: "figure.mixed.cardio").tag("all")
                 ForEach([ActivityKind.walk, .hike, .run], id: \.self) {
                     Label($0.title, systemImage: $0.systemImage).tag($0.rawValue)
                 }
             }
-            .pickerStyle(.segmented)
+            .adaptiveSegmentedPicker()
         }
         .padding(.top, 4)
     }
@@ -104,7 +105,9 @@ struct StatsView: View {
 
     private func summary(_ now: Totals, previous: Totals?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        // Two tiles a row; one at accessibility text sizes, so values aren't shrunk or cut.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
             tile("Distance", Format.distance(km: now.distanceKm), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                  change: change(now.distanceKm, previous?.distanceKm))
             tile("Time", Format.minutes(now.duration / 60), systemImage: "clock",
@@ -332,7 +335,9 @@ struct StatsView: View {
                     VStack(spacing: 4) {
                         Circle()
                             .fill(km.map { AnyShapeStyle(StatsPalette.heat($0 / weekPeak)) } ?? AnyShapeStyle(.fill.tertiary))
-                            .frame(width: dayDot, height: dayDot)
+                            // Grows with the text size, but never wider than its seventh of the row.
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: dayDot)
                             .overlay {
                                 if let km {
                                     Text(km < 10 ? String(format: "%.1f", km) : "\(Int(km))")
@@ -391,24 +396,29 @@ struct StatsView: View {
 
     private func record(_ title: String, _ value: String, _ walk: WalkFacts, icon: String, tint: Color) -> some View {
         NavigationLink(value: walk.id) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: recordIcon, height: recordIcon)
-                    .background(tint, in: RoundedRectangle(cornerRadius: 9))
-                    .accessibilityHidden(true)
+            AdaptiveStack(spacing: 12) {
+                // The icon and chevron are decorative; at accessibility sizes the room goes to the text.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: recordIcon, height: recordIcon)
+                        .background(tint, in: RoundedRectangle(cornerRadius: 9))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text("\(walk.title) · \(walk.start.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(value).font(.headline).monospacedDigit().foregroundStyle(tint)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.vertical, 8)
             .frame(minHeight: 44)
@@ -427,7 +437,9 @@ struct StatsView: View {
                 HStack(spacing: 4) {
                     Text("").frame(width: habitLabelWidth)
                     ForEach(DaySlot.allCases) { slot in
-                        Text(slot.title.prefix(3)).font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        Text(slot.title.prefix(3)).font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 ForEach(0..<7, id: \.self) { day in
@@ -486,13 +498,13 @@ struct StatsView: View {
                                 services.routesPath = [route.id]
                                 services.selectedTab = .routes
                             } label: {
-                                HStack(spacing: 10) {
+                                AdaptiveStack(spacing: 10) {
                                     Circle()
                                         .fill(RouteStyle.color(RouteColors.index(of: route.id, in: routes)))
                                         .frame(width: 12, height: 12)
                                         .accessibilityHidden(true)
                                     Text(route.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    Spacer()
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     Text("\(stats.count)×").font(.headline).monospacedDigit()
                                     Text(Format.distance(km: stats.km))
                                         .font(.caption)
