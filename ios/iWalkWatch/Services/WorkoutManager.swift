@@ -36,9 +36,7 @@ final class WorkoutManager: NSObject {
     private var session: HKWorkoutSession?
     private(set) var builder: HKLiveWorkoutBuilder?
     private var routeBuilder: HKWorkoutRouteBuilder?
-    private var geometry: RouteGeometry?
-    /// How far along the route we were at the last on-route fix (progress-aware matching).
-    private var lastAlongM: Double?
+    private var progress: RouteProgress?
     private var detector = OffRouteDetector()
     private var lastMirrorSend = Date.distantPast
 
@@ -66,8 +64,7 @@ final class WorkoutManager: NSObject {
         await requestAuthorization()
         self.route = route
         self.activity = route?.activity ?? activity
-        geometry = route.map { RouteGeometry($0.coords) }
-        lastAlongM = route == nil ? nil : 0
+        progress = route.map { RouteProgress($0.coords) }
         remainingKm = route?.distanceKm
         detector.reset()
         isOffRoute = false
@@ -143,8 +140,7 @@ final class WorkoutManager: NSObject {
 
     private func follow(_ route: RouteDTO) {
         self.route = route
-        geometry = RouteGeometry(route.coords)
-        lastAlongM = nil   // joined mid-workout: we don't know how far along we are yet
+        progress = RouteProgress(route.coords, startKnown: false)   // joined mid-workout
         remainingKm = route.distanceKm
         detector.reset()
         isOffRoute = false
@@ -196,9 +192,8 @@ final class WorkoutManager: NSObject {
         }
 
         var changed = false
-        if let geometry, let match = geometry.nearest(to: point, after: lastAlongM) {
-            if match.distanceM <= detector.thresholdM { lastAlongM = match.alongM }
-            remainingKm = max(0, geometry.totalLengthM - (lastAlongM ?? match.alongM)) / 1000
+        if let match = progress?.update(point, onRouteWithinM: detector.thresholdM) {
+            remainingKm = progress?.remainingKm
             switch detector.update(distanceM: match.distanceM) {
             case .wentOffRoute:
                 isOffRoute = true

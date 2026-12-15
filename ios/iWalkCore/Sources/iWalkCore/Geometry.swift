@@ -309,3 +309,72 @@ public struct GeoBox: Sendable, Hashable {
         minLat <= other.maxLat && other.minLat <= maxLat && minLon <= other.maxLon && other.minLon <= maxLon
     }
 }
+
+extension RouteGeometry {
+    /// The nearest point in a short window just ahead of the last one. On out-and-back routes and
+    /// loops the same street is on the route twice; the wide window of `nearest(to:after:)` lets
+    /// GPS jitter swap between the two passes (at an out-and-back's turnaround, back and forth
+    /// across 50%). Falls back to that wider search when the short window has nothing close.
+    public func advance(to p: Coordinate, from previousAlongM: Double, movedM: Double) -> Match? {
+        let ahead = max(60, movedM * 2 + 30)
+        if let tight = nearest(to: p, within: (previousAlongM - 25)...(previousAlongM + ahead)), tight.distanceM <= 40 {
+            return tight
+        }
+        return nearest(to: p, after: previousAlongM)
+    }
+
+    /// The route cut at a distance along it: the part behind and the part ahead.
+    public func split(atAlongM along: Double) -> (done: [Coordinate], ahead: [Coordinate]) {
+        guard coords.count > 1, along > 0 else { return ([], coords) }
+        guard along < totalLengthM else { return (coords, []) }
+        let i = cumulative.firstIndex { $0 >= along } ?? coords.count - 1
+        let a = coords[i - 1], b = coords[i]
+        let span = cumulative[i] - cumulative[i - 1]
+        let t = span > 0 ? (along - cumulative[i - 1]) / span : 0
+        let cut = Coordinate(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                             longitude: a.longitude + (b.longitude - a.longitude) * t)
+        return (Array(coords[..<i]) + [cut], [cut] + Array(coords[i...]))
+    }
+
+    /// The point a distance along the route.
+    public func point(atAlongM along: Double) -> Coordinate? {
+        let parts = split(atAlongM: along)
+        return parts.done.last ?? coords.first
+    }
+}
+
+/// Live progress along a route, for the phone and the Watch. It only moves forward: once you've
+/// been 1.6 km along, jitter can't take you back to 1.5 km and over a milestone again.
+public struct RouteProgress: Sendable {
+    public let geometry: RouteGeometry
+    /// The furthest on-route point reached, in metres along the route.
+    public private(set) var alongM: Double?
+    private var anchorM: Double?
+    private var lastMatchAlongM: Double?
+    private var lastPoint: Coordinate?
+
+    /// `startKnown`: the walk starts at the route's start. False when joining a walk part way.
+    public init(_ coords: [Coordinate], startKnown: Bool = true) {
+        geometry = RouteGeometry(coords)
+        alongM = startKnown ? 0 : nil
+        anchorM = alongM
+    }
+
+    public var remainingKm: Double {
+        max(0, geometry.totalLengthM - (alongM ?? lastMatchAlongM ?? 0)) / 1000
+    }
+
+    /// Returns the match, so the caller can check how far off the route the point is.
+    public mutating func update(_ p: Coordinate, onRouteWithinM threshold: Double) -> RouteGeometry.Match? {
+        let moved = lastPoint.map { Geo.distance($0, p) } ?? 0
+        lastPoint = p
+        let match = anchorM.map { geometry.advance(to: p, from: $0, movedM: moved) } ?? geometry.nearest(to: p)
+        guard let match else { return nil }
+        lastMatchAlongM = match.alongM
+        if match.distanceM <= threshold {
+            anchorM = match.alongM
+            alongM = max(alongM ?? 0, match.alongM)
+        }
+        return match
+    }
+}

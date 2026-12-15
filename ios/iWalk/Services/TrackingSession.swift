@@ -34,9 +34,7 @@ final class TrackingSession {
     private var backgroundSession: CLBackgroundActivitySession?
     private var updatesTask: Task<Void, Never>?
     private var heartRateTask: Task<Void, Never>?
-    private var geometry: RouteGeometry?
-    /// How far along the route we were at the last on-route fix (progress-aware matching).
-    private var lastAlongM: Double?
+    private(set) var progress: RouteProgress?
     private var detector = OffRouteDetector()
     private var recorder: PhoneWorkoutRecorder?
     private var pendingRouteLocations: [CLLocation] = []
@@ -82,8 +80,7 @@ final class TrackingSession {
         lastError = nil
         self.route = route
         self.activity = route?.activity ?? activity
-        geometry = route.map { RouteGeometry($0.coords) }
-        lastAlongM = route == nil ? nil : 0
+        progress = route.map { RouteProgress($0.coords) }
         remainingKm = route?.distanceKm
         detector.reset()
         isOffRoute = false
@@ -133,9 +130,8 @@ final class TrackingSession {
         pendingRouteLocations.append(location)
         if pendingRouteLocations.count >= 10 { flushRouteData() }
 
-        if let geometry, let match = geometry.nearest(to: point.coordinate, after: lastAlongM) {
-            if match.distanceM <= detector.thresholdM { lastAlongM = match.alongM }
-            remainingKm = max(0, geometry.totalLengthM - (lastAlongM ?? match.alongM)) / 1000
+        if let match = progress?.update(point.coordinate, onRouteWithinM: detector.thresholdM) {
+            remainingKm = progress?.remainingKm
             switch detector.update(distanceM: match.distanceM) {
             case .wentOffRoute:
                 isOffRoute = true
@@ -163,7 +159,8 @@ final class TrackingSession {
 
     var contentState: RouteActivityAttributes.ContentState {
         .init(startedAt: startedAt ?? .now, distanceKm: distanceKm, paceSecPerKm: currentPaceSecPerKm ?? averagePaceSecPerKm,
-              remainingKm: remainingKm, heartRate: heartRate, offRoute: isOffRoute, fromWatch: false)
+              remainingKm: remainingKm, heartRate: heartRate, offRoute: isOffRoute, fromWatch: false,
+              totalKm: route?.distanceKm)
     }
 
     func stop() async {
@@ -224,7 +221,7 @@ final class TrackingSession {
     private func reset() {
         state = .idle
         route = nil
-        geometry = nil
+        progress = nil
         startedAt = nil
         currentLocation = nil
         remainingKm = nil

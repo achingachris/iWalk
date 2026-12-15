@@ -14,9 +14,18 @@ public struct RouteActivityAttributes: ActivityAttributes {
         public var offRoute: Bool
         /// True when the numbers come from a Watch workout mirrored to the phone.
         public var fromWatch: Bool
+        /// The route's length, for the progress bar; nil on a walk without a route.
+        public var totalKm: Double?
+
+        /// 0 to 1 along the route, or nil without one.
+        public var fraction: Double? {
+            guard let remainingKm, let totalKm, totalKm > 0 else { return nil }
+            return min(max(1 - remainingKm / totalKm, 0), 1)
+        }
 
         public init(startedAt: Date, distanceKm: Double, paceSecPerKm: Double?, remainingKm: Double?,
-                    heartRate: Double?, offRoute: Bool, fromWatch: Bool) {
+                    heartRate: Double?, offRoute: Bool, fromWatch: Bool, totalKm: Double? = nil) {
+            self.totalKm = totalKm
             self.startedAt = startedAt
             self.distanceKm = distanceKm
             self.paceSecPerKm = paceSecPerKm
