@@ -28,6 +28,17 @@ private struct PhoneTrackingView: View {
 
     private var showsMap: Bool { !plainBackground && network.isOnline }
 
+    private var data: LiveData {
+        LiveData(walkKey: tracking.startedAt, activity: tracking.activity,
+                 title: tracking.route?.name ?? tracking.activity.title,
+                 doneKm: tracking.distanceKm, remainingKm: tracking.remainingKm, route: tracking.route,
+                 paceSecPerKm: tracking.currentPaceSecPerKm ?? tracking.averagePaceSecPerKm,
+                 averagePaceSecPerKm: tracking.averagePaceSecPerKm, heartRate: tracking.heartRate,
+                 track: tracking.track.points, gpsAccuracyM: tracking.lastAccuracyM) { date in
+            date.timeIntervalSince(tracking.startedAt ?? date)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -45,13 +56,10 @@ private struct PhoneTrackingView: View {
                         .background(Color(.secondarySystemBackground))
                 } else {
                     Map(initialPosition: .userLocation(followsHeading: false, fallback: .automatic)) {
+                        LiveRouteContent(route: tracking.route, alongKm: data.alongKm,
+                                         track: tracking.track.points.map(\.coordinate),
+                                         color: tracking.activity.liveColor)
                         UserAnnotation()
-                        if let route = tracking.route {
-                            RouteLine(coords: route.coords.map(\.clCoordinate), color: RouteStyle.original,
-                                      width: RouteStyle.lineWidth + 1, opacity: 0.8)
-                        }
-                        RouteLine(coords: tracking.track.points.map(\.coordinate.clCoordinate),
-                                  color: RouteStyle.walked)
                     }
                     .mapStyle(mapLook.style)
                 }
@@ -62,7 +70,7 @@ private struct PhoneTrackingView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                LiveCaptureBar(location: tracking.currentLocation).padding()
+                LiveCaptureBar(location: tracking.currentLocation).padding().padding(.bottom, 24)
             }
             // Bottom corner, so it never covers the off-route banner at the top.
             .overlay(alignment: .bottomTrailing) {
@@ -75,39 +83,38 @@ private struct PhoneTrackingView: View {
                     .background(.regularMaterial, in: Capsule())
                 }
                 .padding()
+                .padding(.bottom, 24)
             }
 
-            VStack(spacing: 16) {
-                Text(tracking.route?.name ?? tracking.activity.title).font(.headline)
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(Format.duration(ctx.date.timeIntervalSince(tracking.startedAt ?? ctx.date)))
-                        .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
-                }
-                HStack {
-                    Stat(title: "Distance", value: Format.distance(km: tracking.distanceKm))
-                    Stat(title: "Pace", value: Format.pace(secondsPerKm: tracking.currentPaceSecPerKm ?? tracking.averagePaceSecPerKm))
-                    Stat(title: "Remaining", value: tracking.remainingKm.map { Format.distance(km: $0) } ?? "—")
-                    if let heartRate = tracking.heartRate {
-                        Stat(title: "Heart rate", value: "\(Int(heartRate)) bpm")
-                    }
-                }
-                if let acc = tracking.lastAccuracyM {
-                    Text("GPS ±\(Int(acc)) m").font(.caption).foregroundStyle(acc > 30 ? .red : .secondary)
-                }
+            VStack(spacing: 12) {
+                LiveDashboard(data: data)
                 if let error = tracking.lastError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
                 Button(role: .destructive) {
                     confirmingStop = true
                 } label: {
-                    Label(tracking.state == .saving ? "Saving…" : "Stop", systemImage: "stop.fill")
+                    Label(tracking.state == .saving ? "Saving…" : "Finish", systemImage: "stop.fill")
+                        .font(.headline)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(.red)
                 .controlSize(.large)
                 .disabled(tracking.state != .running)
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
+            .background {
+                Color(.systemBackground)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                    .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .padding(.top, -28)
         }
         .confirmationDialog("Finish this workout?", isPresented: $confirmingStop) {
             Button("Save") { Task { await tracking.stop() } }
@@ -119,6 +126,8 @@ private struct PhoneTrackingView: View {
 
 private struct MirroredView: View {
     @Environment(MirroredWorkout.self) private var mirror
+    @Environment(NetworkMonitor.self) private var network
+    @AppStorage(MapLook.storageKey) private var mapLook: MapLook = .standard
     @Query private var routes: [RouteRecord]
 
     private var current: Coordinate? {
@@ -126,49 +135,71 @@ private struct MirroredView: View {
         return Coordinate(latitude: lat, longitude: lon)
     }
 
+    private var route: RouteDTO? {
+        mirror.latest?.routeId.flatMap { id in routes.first { $0.id == id }?.dto }
+    }
+
+    private var data: LiveData {
+        LiveData(walkKey: mirror.startedAt, activity: mirror.activity,
+                 title: mirror.latest?.routeName ?? mirror.activity.title,
+                 doneKm: mirror.distanceKm, remainingKm: mirror.latest?.remainingKm, route: route,
+                 paceSecPerKm: mirror.paceSecPerKm, averagePaceSecPerKm: mirror.paceSecPerKm,
+                 heartRate: mirror.heartRate) { _ in mirror.elapsed }
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
-            Label(mirror.isConnected ? "Recording on Apple Watch" : "Watch out of range. Still recording on the Watch.",
-                  systemImage: "applewatch")
-                .font(.subheadline)
-                .foregroundStyle(mirror.isConnected ? Color.secondary : Color.orange)
-            Text(mirror.latest?.routeName ?? mirror.activity.title).font(.title2.bold())
-            LiveCaptureBar(location: current)
-            if mirror.latest?.offRoute == true {
-                Banner(text: "Off route", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-            }
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(Format.duration(mirror.elapsed))
-                    .font(.system(size: 52, weight: .semibold, design: .rounded).monospacedDigit())
-            }
-            Grid(horizontalSpacing: 12, verticalSpacing: 16) {
-                GridRow {
-                    Stat(title: "Distance", value: Format.distance(km: mirror.distanceKm))
-                    Stat(title: "Pace", value: Format.pace(secondsPerKm: mirror.paceSecPerKm))
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                if network.isOnline {
+                    Map(initialPosition: .automatic) {
+                        LiveRouteContent(route: route, alongKm: data.alongKm, track: [], color: mirror.activity.liveColor)
+                        if let current {
+                            Annotation("", coordinate: current.clCoordinate) { WalkerDot(color: mirror.activity.liveColor) }
+                                .annotationTitles(.hidden)
+                        }
+                    }
+                    .mapStyle(mapLook.style)
+                } else if let route, let saved = OfflineMaps.shared.map(covering: route.coords + (current.map { [$0] } ?? [])) {
+                    OfflineMapView(entry: saved.entry, image: saved.image, route: route.coords,
+                                   routeColor: RouteStyle.original, current: current)
+                } else {
+                    RouteShapeView(planned: route?.coords ?? [], current: current)
+                        .background(Color(.secondarySystemBackground))
                 }
-                GridRow {
-                    Stat(title: "Heart rate", value: mirror.heartRate.map { "\(Int($0)) bpm" } ?? "—")
-                    Stat(title: "Remaining", value: mirror.latest?.remainingKm.map { Format.distance(km: $0) } ?? "—")
-                }
-            }
-            if let routeId = mirror.latest?.routeId, let route = routes.first(where: { $0.id == routeId }) {
-                Group {
-                    if let saved = OfflineMaps.shared.map(covering: route.coords + (current.map { [$0] } ?? [])) {
-                        OfflineMapView(entry: saved.entry, image: saved.image, route: route.coords,
-                                       routeColor: RouteStyle.original, current: current)
-                    } else {
-                        RouteShapeView(planned: route.coords, current: current)
+                VStack(spacing: 8) {
+                    Label(mirror.isConnected ? "Recording on Apple Watch" : "Watch out of range. Still recording on the Watch.",
+                          systemImage: "applewatch")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mirror.isConnected ? Color.primary : Color.orange)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.regularMaterial, in: Capsule())
+                    if mirror.latest?.offRoute == true {
+                        Banner(text: "Off route", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .frame(height: 220)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.top, 8)
             }
-            Spacer()
-            Text(mirror.isPaused ? "Paused on Watch" : "Pause or end the workout on your Watch.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            .overlay(alignment: .bottomLeading) {
+                LiveCaptureBar(location: current).padding().padding(.bottom, 24)
+            }
+
+            VStack(spacing: 10) {
+                LiveDashboard(data: data)
+                Text(mirror.isPaused ? "Paused on Watch" : "Pause or end the workout on your Watch.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
+            .background {
+                Color(.systemBackground)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                    .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .padding(.top, -28)
         }
-        .padding()
     }
 }

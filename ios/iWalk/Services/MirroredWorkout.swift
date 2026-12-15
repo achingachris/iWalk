@@ -15,6 +15,8 @@ final class MirroredWorkout: NSObject {
     private(set) var activity: ActivityKind = .walk
     private(set) var latest: MirrorUpdate?
     private var latestReceivedAt: Date?
+    /// The route's length: the Watch starts "remaining" at the full route, so the largest seen.
+    private var routeTotalKm: Double?
 
     private let health: HKHealthStore
     private let liveActivity: LiveActivityController
@@ -39,6 +41,7 @@ final class MirroredWorkout: NSObject {
         activity = ActivityKind(workoutActivityType: session.workoutConfiguration.activityType)
         startedAt = session.startDate ?? .now
         latest = nil
+        routeTotalKm = nil
         latestReceivedAt = nil
         isActive = true
         isConnected = true
@@ -71,7 +74,7 @@ final class MirroredWorkout: NSObject {
         // The widget counts up from startedAt; shift it so paused time is not counted.
         .init(startedAt: Date.now.addingTimeInterval(-elapsed), distanceKm: distanceKm, paceSecPerKm: paceSecPerKm,
               remainingKm: latest?.remainingKm, heartRate: heartRate, offRoute: latest?.offRoute ?? false,
-              fromWatch: true)
+              fromWatch: true, totalKm: routeTotalKm)
     }
 
     private func finish() {
@@ -85,6 +88,9 @@ final class MirroredWorkout: NSObject {
         let wasOff = latest?.offRoute ?? false
         let wasPaused = latest?.isPaused ?? false
         latest = update
+        if let remaining = update.remainingKm {
+            routeTotalKm = max(routeTotalKm ?? 0, remaining + (routeTotalKm == nil ? update.distanceKm : 0))
+        }
         latestReceivedAt = .now
         isConnected = true
         if update.offRoute != wasOff {
