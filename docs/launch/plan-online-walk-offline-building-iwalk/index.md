@@ -1,6 +1,8 @@
-![Two saved routes drawn on a map of Mombasa island](cover.jpg)
+![Two saved routes drawn as dashed lines on a city map](cover.jpg)
 
-I like exploring Mombasa on foot, and the best walks are often the ones where my phone is least useful: narrow Old Town streets where GPS jumps around, the seafront along Mama Ngina Drive, and trails like Shimba Hills where there is simply no signal. I wanted an app that lets me plan a route at home, on Wi-Fi, and then forget about the internet completely once I step outside. So I built one. It is called iWalk, and this post explains what it does, how it works, and what a real 10 km test walk taught me.
+I built iWalk for fun. I walk a lot, and I love planning walking, cycling and running routes. The apps I tried either didn't work with my Apple apps (Health, Fitness and the Apple Watch) or were too expensive for what I needed. So I built my own.
+
+Where I walk shaped the rest. Some of the best walks are where your phone is least useful: narrow Old Town streets where GPS jumps around, the seafront along Mama Ngina Drive, and trails like Shimba Hills where there is simply no signal. So the app had to let me plan a route at home, on Wi-Fi, and then work with no internet once I step outside. This post explains what iWalk does, how it works, and what a real 10 km test walk taught me.
 
 ## what is iWalk?
 
@@ -24,7 +26,7 @@ Think of it as drawing your walk on a paper map before you leave the house, exce
 
 ## how it works
 
-The first surprise came early: Apple Maps has **no walking directions in Mombasa**. Asking it for a route returns "Walking Directions Not Available". So routing comes from [Valhalla](https://github.com/valhalla/valhalla), an open source routing engine, running on a small VPS (virtual private server). It is built from the [OpenStreetMap](https://www.openstreetmap.org) extract for Kenya, with elevation data, and sits behind [Caddy](https://caddyserver.com), which handles HTTPS and only lets through requests that carry a shared key.
+The first surprise came early: Apple Maps has **no walking directions where I walk**. Asking it for a route returns "Walking Directions Not Available". So routing comes from [Valhalla](https://github.com/valhalla/valhalla), an open source routing engine, running on a small VPS (virtual private server). It is built from the [OpenStreetMap](https://www.openstreetmap.org) extract for Kenya, with elevation data, and sits behind [Caddy](https://caddyserver.com), which handles HTTPS and only lets through requests that carry a shared key.
 
 Planning is the only step that needs the server. Everything you need afterwards, the route line, its distance and its elevation profile, is saved on the device with the route. From there:
 
@@ -52,10 +54,6 @@ The data also exposed a few things worth fixing:
 *Took a detour? iWalk asks before changing anything.*
 
 Two smaller lessons came from building it. On the iPhone, Apple's live workout builder needs iOS 26, so on older versions the Watch sends its live stats to the phone itself. And matching a GPS track to OpenStreetMap needs a generous search radius when the track wanders off the mapped streets; with the defaults, a 519 m simulated test track matched to just 8 m.
-
-## what's next
-
-The next step is the rest of the field-test list: Fort Jesus to Old Town, a run on Mama Ngina Drive, Nyali Beach, Haller Park, and Shimba Hills, where the real test is trails that are missing from OpenStreetMap. Where a path is missing, the fix is to add it to OpenStreetMap and rebuild the server, which also helps everyone else who uses that data.
 
 The code, the server setup and the field-test checklist are on GitHub: [achingachris/iWalk](https://github.com/achingachris/iWalk).
 
