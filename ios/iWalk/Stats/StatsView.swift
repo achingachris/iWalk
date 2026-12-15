@@ -21,7 +21,10 @@ struct StatsView: View {
 
     /// Every walk of the chosen activity, oldest first.
     private var all: [WalkFacts] {
-        sessions.lazy.filter { activity == nil || $0.activity == activity }.map(WalkFacts.init)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-iwalkSampleStats") { return WalkFacts.samples }
+        #endif
+        return sessions.lazy.filter { activity == nil || $0.activity == activity }.map(WalkFacts.init)
     }
 
     var body: some View {
@@ -107,6 +110,7 @@ struct StatsView: View {
     // MARK: Summary
 
     private func summary(_ now: Totals, previous: Totals?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             tile("Distance", Format.distance(km: now.distanceKm), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                  change: change(now.distanceKm, previous?.distanceKm))
@@ -122,8 +126,16 @@ struct StatsView: View {
             }
             if now.distanceKm > 0 {
                 tile("Avg pace", Format.pace(secondsPerKm: now.duration / now.distanceKm), systemImage: "speedometer",
-                     change: nil)
+                     change: previous.flatMap { $0.distanceKm > 0 ? change(now.duration / now.distanceKm, $0.duration / $0.distanceKm) : nil },
+                     lowerIsBetter: true)
             }
+        }
+        if previous != nil {
+            Text("Arrows compare with the same days of \(period.previousTitle). Green is better, orange is worse.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+        }
         }
     }
 
@@ -133,7 +145,8 @@ struct StatsView: View {
         return (now - before) / before
     }
 
-    private func tile(_ title: String, _ value: String, systemImage: String, change: Double?) -> some View {
+    private func tile(_ title: String, _ value: String, systemImage: String, change: Double?,
+                      lowerIsBetter: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.semibold))
@@ -145,10 +158,12 @@ struct StatsView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             if let change {
-                let up = change >= 0
-                Text("\(up ? "▲" : "▼") \(Int(abs(change * 100).rounded()))% vs \(period.previousTitle)")
+                let trend = Trend(change: change)
+                // Pace: a lower number is faster, so a fall is good news.
+                let good = Trend(change: lowerIsBetter ? -change : change)
+                Text("\(trend.arrow) \(Int(abs(change * 100).rounded()))% vs \(period.previousTitle)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(up ? .green : .orange)
+                    .foregroundStyle(good.color)
             } else {
                 Text(" ").font(.caption2)
             }
@@ -160,10 +175,56 @@ struct StatsView: View {
 
     // MARK: Distance chart
 
+    /// Which way a value moved, and its colour everywhere in Stats: green up, orange down, grey
+    /// for no real change. A period still in progress has its own colour, so a half-finished
+    /// week doesn't read as a drop.
+    enum Trend: String, CaseIterable {
+        case up, down, flat, first, current
+
+        init(change: Double) {
+            self = abs(change) < 0.02 ? .flat : change > 0 ? .up : .down
+        }
+
+        var color: Color {
+            switch self {
+            case .up: .green
+            case .down: .orange
+            case .flat, .first: .gray
+            case .current: .blue
+            }
+        }
+
+        var arrow: String {
+            switch self {
+            case .up: "▲"
+            case .down: "▼"
+            default: "●"
+            }
+        }
+
+        func title(_ unit: String) -> String {
+            switch self {
+            case .up: "More than before"
+            case .down: "Less than before"
+            case .flat: "About the same"
+            case .first: "First"
+            case .current: "This \(unit) so far"
+            }
+        }
+    }
+
     private struct Bar: Identifiable {
         let date: Date
         let km: Double
+        /// km in the bar before (0 when nothing was walked then); nil for the first bar.
+        let previousKm: Double?
+        let trend: Trend
         var id: Date { date }
+
+        var change: Double? {
+            guard let previousKm, previousKm > 0 else { return nil }
+            return (km - previousKm) / previousKm
+        }
     }
 
     private func distanceChart(_ walks: [WalkFacts], range: DateInterval) -> some View {
@@ -177,7 +238,26 @@ struct StatsView: View {
             guard let key = calendar.dateInterval(of: unit, for: w.start)?.start else { continue }
             sums[key, default: 0] += w.distanceKm
         }
-        let bars = sums.map { Bar(date: $0.key, km: $0.value) }.sorted { $0.date < $1.date }
+        let current = calendar.dateInterval(of: unit, for: .now)?.start
+        let firstKey = sums.keys.min()
+        let keys = sums.keys.sorted()
+        let bars = sums.map { date, km in
+            // Weeks, months and years: compared with the one just before, walked or not (a
+            // week off then a walk is a rise). Days: with the previous day walked, since most
+            // days have no walk and every bar would be "more than before".
+            let before: Date? = unit == .day
+                ? keys.last { $0 < date }
+                : calendar.date(byAdding: unit, value: -1, to: date).flatMap { calendar.dateInterval(of: unit, for: $0)?.start }
+            let previousKm: Double? = date == firstKey && before.map({ $0 < domainStart }) ?? true
+                ? nil : before.map { sums[$0] ?? 0 }
+            let trend: Trend = date == current ? .current
+                : previousKm == nil ? .first
+                : previousKm == 0 ? .up
+                : Trend(change: (km - previousKm!) / previousKm!)
+            return Bar(date: date, km: km, previousKm: previousKm, trend: trend)
+        }.sorted { $0.date < $1.date }
+        let unitName = unit == .day ? "day" : unit == .weekOfYear ? "week" : unit == .month ? "month" : "year"
+        let trends = Trend.allCases.filter { t in bars.contains { $0.trend == t } }
         let average = bars.isEmpty ? 0 : bars.map(\.km).reduce(0, +) / Double(bars.count)
         let selected = selectedDate.flatMap { d in bars.first { calendar.isDate($0.date, equalTo: d, toGranularity: unit) } }
 
@@ -190,7 +270,8 @@ struct StatsView: View {
                 Chart {
                     ForEach(bars) { bar in
                         BarMark(x: .value("Date", bar.date, unit: unit), y: .value("km", bar.km))
-                            .foregroundStyle(selected == nil || selected?.date == bar.date ? RouteStyle.walked : RouteStyle.walked.opacity(0.35))
+                            .foregroundStyle(by: .value("Change", bar.trend.title(unitName)))
+                            .opacity(selected == nil || selected?.date == bar.date ? 1 : 0.35)
                             .cornerRadius(4)
                     }
                     if bars.count > 1 {
@@ -205,15 +286,24 @@ struct StatsView: View {
                     }
                 }
                 .chartXScale(domain: domainStart...domainEnd)
+                .chartForegroundStyleScale(domain: trends.map { $0.title(unitName) }, range: trends.map(\.color))
+                .chartLegend(position: .bottom, alignment: .leading, spacing: 10)
                 .clipped()
                 .chartXSelection(value: $selectedDate)
-                .frame(height: 180)
-                Text(selected.map { "\(unit == .weekOfYear ? "Week of " : "")\($0.date.formatted(unit == .day || unit == .weekOfYear ? .dateTime.weekday(.wide).day().month() : unit == .month ? .dateTime.month(.wide).year() : .dateTime.year())): \(Format.distance(km: $0.km))" }
+                .frame(height: 210)
+                Text(selected.map { "\(unit == .weekOfYear ? "Week of " : "")\($0.date.formatted(unit == .day || unit == .weekOfYear ? .dateTime.weekday(.wide).day().month() : unit == .month ? .dateTime.month(.wide).year() : .dateTime.year())): \(Format.distance(km: $0.km))\(changeText($0, unitName))" }
                      ?? "Total \(Format.distance(km: bars.map(\.km).reduce(0, +))). Touch a bar for its distance.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func changeText(_ bar: Bar, _ unitName: String) -> String {
+        if bar.trend == .current { return ", so far" }
+        guard let previous = bar.previousKm else { return "" }
+        guard let change = bar.change else { return " (none the \(unitName) before)" }
+        return " (\(Trend(change: change).arrow) \(Int(abs(change * 100).rounded()))% from \(Format.distance(km: previous)))"
     }
 
     // MARK: Streaks
@@ -223,12 +313,15 @@ struct StatsView: View {
         let calendar = Calendar.current
         let week = calendar.dateInterval(of: .weekOfYear, for: .now)
         let days: [Date] = (0..<7).compactMap { offset in week.flatMap { calendar.date(byAdding: .day, value: offset, to: $0.start) } }
-        let active = Set(walks.filter { week?.contains($0.start) ?? false }.map { calendar.startOfDay(for: $0.start) })
+        var dayKm: [Date: Double] = [:]
+        for w in walks where week?.contains(w.start) ?? false { dayKm[calendar.startOfDay(for: w.start), default: 0] += w.distanceKm }
+        let weekPeak = max(dayKm.values.max() ?? 1, 0.1)
         return card("Streak", systemImage: "flame.fill") {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(streak.current) \(streak.current == 1 ? "week" : "weeks")")
                         .font(.title.bold())
+                        .foregroundStyle(streak.current == 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(StatsPalette.flame))
                     Text(streak.current == 0 ? "Go for a \(noun) this week to start a streak." : "in a row with at least one \(noun)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -237,17 +330,28 @@ struct StatsView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("Best").font(.caption).foregroundStyle(.secondary)
                     Text("\(streak.longest) wk").font(.headline)
+                        .foregroundStyle(streak.longest > 0 && streak.longest == streak.current ? Color.yellow : Color.primary)
                 }
             }
             HStack {
                 ForEach(days, id: \.self) { day in
+                    let km = dayKm[day]
                     VStack(spacing: 4) {
                         Circle()
-                            .fill(active.contains(day) ? RouteStyle.walked : Color(.tertiarySystemFill))
-                            .frame(width: 26, height: 26)
+                            .fill(km.map { StatsPalette.heat($0 / weekPeak) } ?? Color(.tertiarySystemFill))
+                            .frame(width: 30, height: 30)
+                            .overlay {
+                                if let km {
+                                    Text(km < 10 ? String(format: "%.1f", km) : "\(Int(km))")
+                                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(StatsPalette.label(on: km / weekPeak))
+                                }
+                            }
                             .overlay {
                                 if calendar.isDateInToday(day) {
-                                    Circle().stroke(Color.primary.opacity(0.5), lineWidth: 1.5)
+                                    Circle().stroke(Color.primary.opacity(0.6), lineWidth: 1.5).padding(-3)
+                                } else if day > .now {
+                                    Circle().stroke(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 }
                             }
                         Text(day.formatted(.dateTime.weekday(.narrow)))
@@ -256,6 +360,9 @@ struct StatsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
+            }
+            if !dayKm.isEmpty {
+                Text("This week, km per day. Brighter is further.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -270,19 +377,27 @@ struct StatsView: View {
         let climbiest = walks.max { (details.climb[$0.id] ?? 0) < (details.climb[$1.id] ?? 0) }
         return card("Records", systemImage: "trophy.fill") {
             VStack(spacing: 0) {
-                if let longest { record("Longest", Format.distance(km: longest.distanceKm), longest) }
-                if let longestTime { record("Longest time", Format.duration(longestTime.duration), longestTime) }
-                if let fastest { record("Fastest pace", Format.pace(secondsPerKm: fastest.duration / fastest.distanceKm), fastest) }
+                if let longest { record("Longest", Format.distance(km: longest.distanceKm), longest,
+                                        icon: "point.topleft.down.to.point.bottomright.curvepath", tint: .blue) }
+                if let longestTime { record("Longest time", Format.duration(longestTime.duration), longestTime,
+                                            icon: "clock.fill", tint: .purple) }
+                if let fastest { record("Fastest pace", Format.pace(secondsPerKm: fastest.duration / fastest.distanceKm), fastest,
+                                        icon: "hare.fill", tint: .green) }
                 if let climbiest, let m = details.climb[climbiest.id], m > 0 {
-                    record("Biggest climb", "\(Int(m.rounded())) m", climbiest)
+                    record("Biggest climb", "\(Int(m.rounded())) m", climbiest, icon: "mountain.2.fill", tint: .brown)
                 }
             }
         }
     }
 
-    private func record(_ title: String, _ value: String, _ walk: WalkFacts) -> some View {
+    private func record(_ title: String, _ value: String, _ walk: WalkFacts, icon: String, tint: Color) -> some View {
         NavigationLink(value: walk.id) {
-            HStack {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(tint, in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text("\(walk.title) · \(walk.start.formatted(date: .abbreviated, time: .omitted))")
@@ -291,7 +406,7 @@ struct StatsView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Text(value).font(.headline).monospacedDigit()
+                Text(value).font(.headline).monospacedDigit().foregroundStyle(tint)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
             .padding(.vertical, 8)
@@ -321,15 +436,29 @@ struct StatsView: View {
                             .frame(width: 40, alignment: .leading)
                         ForEach(DaySlot.allCases) { slot in
                             let count = grid[day][slot.rawValue]
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(count == 0 ? Color(.tertiarySystemFill)
-                                                 : RouteStyle.walked.opacity(0.25 + 0.75 * Double(count) / Double(peak)))
-                                .frame(height: 22)
+                            let share = Double(count) / Double(peak)
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(count == 0 ? Color(.tertiarySystemFill) : StatsPalette.heat(share))
+                                .overlay {
+                                    if count > 0 {
+                                        Text("\(count)")
+                                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                            .foregroundStyle(StatsPalette.label(on: share))
+                                    }
+                                }
+                                .frame(height: 24)
                                 .frame(maxWidth: .infinity)
                                 .accessibilityLabel("\(StatsMath.weekdays[day]) \(slot.title): \(count)")
                         }
                     }
                 }
+            }
+            HStack(spacing: 6) {
+                Text("Fewer").font(.caption2).foregroundStyle(.secondary)
+                LinearGradient(colors: StatsPalette.stops, startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 8)
+                    .clipShape(Capsule())
+                Text("More \(noun)s").font(.caption2).foregroundStyle(.secondary)
             }
             if let insight = StatsMath.habitInsight(grid, activity: noun) {
                 Text(insight).font(.footnote).foregroundStyle(.secondary)
@@ -413,12 +542,58 @@ struct StatsView: View {
 
     private func card<Content: View>(_ title: String, systemImage: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(StatsPalette.tint(for: systemImage))
+            }
+            .font(.headline)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// Stats colours. A sequential scale (indigo, teal, green, yellow, like viridis) for "how much",
+/// where each step is a different hue and brightness, so it reads in light and dark mode and for
+/// most colour vision; one tint per card so each section is quick to find.
+enum StatsPalette {
+    static let stops: [Color] = [
+        Color(red: 0.27, green: 0.12, blue: 0.48),   // indigo
+        Color(red: 0.19, green: 0.38, blue: 0.62),   // blue
+        Color(red: 0.12, green: 0.60, blue: 0.58),   // teal
+        Color(red: 0.36, green: 0.78, blue: 0.38),   // green
+        Color(red: 0.99, green: 0.86, blue: 0.20),   // yellow
+    ]
+
+    /// 0 = least, 1 = most.
+    static func heat(_ t: Double) -> Color {
+        let t = min(max(t, 0), 1) * Double(stops.count - 1)
+        let i = min(Int(t), stops.count - 2)
+        return mix(stops[i], stops[i + 1], t - Double(i))
+    }
+
+    /// Text on a heat colour: white on the dark end, black on the bright end.
+    static func label(on t: Double) -> Color { t > 0.6 ? .black.opacity(0.8) : .white }
+
+    static let flame = Color.orange
+
+    static func tint(for systemImage: String) -> Color {
+        switch systemImage {
+        case "chart.bar.fill": .blue
+        case "flame.fill": .orange
+        case "trophy.fill": .yellow
+        case "calendar": .purple
+        case "map", "map.fill", "globe.europe.africa.fill": .teal
+        default: .green
+        }
+    }
+
+    private static func mix(_ a: Color, _ b: Color, _ t: Double) -> Color {
+        let x = UIColor(a).cgColor.components ?? [0, 0, 0, 1], y = UIColor(b).cgColor.components ?? [0, 0, 0, 1]
+        func c(_ i: Int) -> Double { Double(x[min(i, x.count - 1)]) * (1 - t) + Double(y[min(i, y.count - 1)]) * t }
+        return Color(red: c(0), green: c(1), blue: c(2))
     }
 }

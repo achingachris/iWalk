@@ -41,10 +41,15 @@ enum StatsPeriod: String, CaseIterable, Identifiable {
         component.flatMap { Calendar.current.dateInterval(of: $0, for: now) }
     }
 
+    /// The previous period up to the same point: on the 15th, the 1st to the 15th of last month.
+    /// Comparing half a month with a whole one would always look like a drop.
     func previousInterval(at now: Date = .now) -> DateInterval? {
         guard let component, let current = interval(at: now),
-              let earlier = Calendar.current.date(byAdding: component, value: -1, to: current.start) else { return nil }
-        return Calendar.current.dateInterval(of: component, for: earlier)
+              let earlier = Calendar.current.date(byAdding: component, value: -1, to: current.start),
+              let previous = Calendar.current.dateInterval(of: component, for: earlier) else { return nil }
+        let elapsed = now.timeIntervalSince(current.start)
+        let sameDay = Calendar.current.date(byAdding: component, value: -1, to: now) ?? previous.start.addingTimeInterval(elapsed)
+        return DateInterval(start: previous.start, end: min(previous.end, max(previous.start, sameDay)))
     }
 
     /// Bar size in the distance chart.
@@ -69,6 +74,37 @@ struct WalkFacts: Identifiable {
     let title: String
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
+
+    #if DEBUG
+    /// Launch with -iwalkSampleStats to fill Stats with a year of made-up walks (screenshots,
+    /// checking the charts). Nothing is saved.
+    init(id: UUID = UUID(), start: Date, km: Double) {
+        self.id = id
+        self.start = start
+        end = start.addingTimeInterval(km * 720)
+        distanceKm = km
+        activity = .walk
+        kcal = km * 55
+        routeId = nil
+        title = "Sample walk"
+    }
+
+    static let samples: [WalkFacts] = {
+        var seed: UInt64 = 42
+        func next() -> Double {   // repeatable, so screenshots match
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 33) / Double(1 << 31)
+        }
+        var walks: [WalkFacts] = []
+        let today = Calendar.current.startOfDay(for: .now)
+        for day in stride(from: 365, through: 0, by: -1) where next() < 0.45 {
+            let date = Calendar.current.date(byAdding: .day, value: -day, to: today)!.addingTimeInterval((6 + next() * 12) * 3600)
+            guard date < .now else { continue }
+            walks.append(WalkFacts(start: date, km: 1.5 + next() * 7))
+        }
+        return walks
+    }()
+    #endif
 
     init(_ s: SessionRecord) {
         id = s.id
