@@ -84,11 +84,11 @@ struct PlannerView: View {
                     }
                 }
                 if let planned = model.planned {
-                    RouteLine(coords: planned.coords.map(\.clCoordinate), color: RouteStyle.planned)
+                    RouteLine(coords: planned.coords.map(\.clCoordinate), color: model.activity.liveColor)
                 }
                 ForEach(Array(model.waypoints.enumerated()), id: \.offset) { index, point in
                     Annotation("", coordinate: point.clCoordinate) {
-                        WaypointHandle(index: index, isStart: index == 0)
+                        WaypointHandle(index: index, isStart: index == 0, color: model.activity.liveColor)
                             .highPriorityGesture(
                                 DragGesture(minimumDistance: 4, coordinateSpace: .global)
                                     .onEnded { value in
@@ -339,13 +339,14 @@ private struct SavedRouteCard: View {
 private struct WaypointHandle: View {
     let index: Int
     let isStart: Bool
+    let color: Color
 
     var body: some View {
         Text("\(index + 1)")
             .font(.caption.bold())
             .foregroundStyle(.white)
             .frame(width: 28, height: 28)
-            .background(Circle().fill(isStart ? Color.green : Color.blue))
+            .background(Circle().fill(isStart ? Color.green : color))
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .shadow(radius: 2)
             .contentShape(Circle().inset(by: -8))
@@ -361,77 +362,46 @@ private struct PlannerPanel: View {
     let onInteract: () -> Void
     @AppStorage("showSavedRoutes") private var showSaved = true
 
+    private var color: Color { model.activity.liveColor }
+    private var hasPoints: Bool { !model.waypoints.isEmpty }
+
     var body: some View {
-        @Bindable var model = model
-        VStack(spacing: 12) {
-            // Tap the handle or swipe the panel down to minimize it.
-            Button(action: onCollapse) {
-                Capsule()
-                    .fill(.secondary.opacity(0.5))
-                    .frame(width: 36, height: 5)
-                    .frame(maxWidth: .infinity, minHeight: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, -8)
-            .padding(.bottom, -6)
-            .accessibilityLabel("Minimize planner")
-
-            Picker("Activity", selection: $model.activity) {
-                ForEach(ActivityKind.allCases) { kind in
-                    Label(kind.title, systemImage: kind.systemImage).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            HStack {
-                Toggle("Loop", isOn: $model.isLoop).fixedSize()
-                Toggle("Saved", isOn: $showSaved).fixedSize()
-                    .accessibilityLabel("Show saved routes")
-                Spacer()
-                if model.isPlanning { ProgressView().controlSize(.small) }
-                Text(model.waypoints.isEmpty ? "Tap map" : "\(model.waypoints.count) pts")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            activityPicker
+            options
 
             if let planned = model.planned {
-                HStack {
-                    Stat(title: "Distance", value: Format.distance(km: planned.distanceKm))
-                    Stat(title: "Time", value: Format.minutes(planned.durationMin))
-                    Stat(title: "Climb", value: planned.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—")
-                }
+                PlanStats(planned: planned, color: color)
                 if let elevation = planned.elevation, let interval = planned.elevationIntervalM {
-                    ElevationChart(elevation: elevation, intervalM: interval, color: RouteStyle.planned)
-                        .frame(height: 90)
+                    ElevationChart(elevation: elevation, intervalM: interval, color: color, compact: true)
+                        .frame(height: 64)
                 }
-                if let start = planned.coords.first {
-                    ForecastButton(target: ForecastTarget(
-                        name: model.editingRoute?.name ?? model.suggestedName, activity: model.activity, start: start,
-                        distanceKm: planned.distanceKm, durationMin: planned.durationMin,
-                        routeId: model.editingRoute?.id))
+                HStack(spacing: 10) {
+                    if let start = planned.coords.first {
+                        ForecastButton(target: ForecastTarget(
+                            name: model.editingRoute?.name ?? model.suggestedName, activity: model.activity,
+                            start: start, distanceKm: planned.distanceKm, durationMin: planned.durationMin,
+                            routeId: model.editingRoute?.id), compact: true)
+                            .padding(.horizontal, 16)
+                            .frame(height: 50)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .tint(color)
+                    }
+                    saveButton
                 }
+            } else if !hasPoints {
+                hint
             }
-
-            HStack {
-                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
-                    .disabled(model.waypoints.isEmpty)
-                Button("Clear", systemImage: "xmark", role: .destructive) { model.clear() }
-                    .disabled(model.waypoints.isEmpty && model.editingRoute == nil)
-                Spacer()
-                Button(model.editingRoute == nil ? "Save" : "Update", systemImage: "square.and.arrow.down") {
-                    routeName = model.suggestedName
-                    showingSave = true
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!model.canSave)
-            }
-            .labelStyle(.titleAndIcon)
         }
-        .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .padding(.horizontal)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
+        .padding(.horizontal, 12)
         .padding(.bottom, 8)
+        .animation(.snappy, value: model.planned == nil)
+        .animation(.snappy, value: hasPoints)
         .simultaneousGesture(TapGesture().onEnded(onInteract))
         .simultaneousGesture(
             DragGesture(minimumDistance: 20).onEnded { value in
@@ -441,6 +411,231 @@ private struct PlannerPanel: View {
                 }
             }
         )
+    }
+
+    // MARK: Header: what you're planning, and how far along
+
+    private var header: some View {
+        VStack(spacing: 6) {
+            // Tap the handle or swipe the panel down to minimize it.
+            Button(action: onCollapse) {
+                Capsule()
+                    .fill(.secondary.opacity(0.5))
+                    .frame(width: 36, height: 5)
+                    .frame(maxWidth: .infinity, minHeight: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Minimize planner")
+
+            HStack(spacing: 12) {
+                Image(systemName: model.activity.systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(color, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if model.isPlanning { ProgressView().controlSize(.mini) }
+                        Text(subtitle).lineLimit(1)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if hasPoints {
+                    HStack(spacing: 8) {
+                        CircleIconButton(systemImage: "arrow.uturn.backward", label: "Undo last point") {
+                            model.undo()
+                        }
+                        CircleIconButton(systemImage: "trash", label: "Clear route", tint: .red) {
+                            model.clear()
+                        }
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                } else if model.editingRoute != nil {
+                    CircleIconButton(systemImage: "xmark", label: "Stop editing") { model.clear() }
+                }
+            }
+        }
+    }
+
+    private var title: String {
+        if let editing = model.editingRoute { return "Editing \(editing.name)" }
+        return "Plan a \(model.activity.title.lowercased())"
+    }
+
+    private var subtitle: String {
+        if model.isPlanning { return "Finding the best path…" }
+        switch model.waypoints.count {
+        case 0: return "Tap the map to set your start"
+        case 1: return "Now tap the next point"
+        default:
+            let points = "\(model.waypoints.count) points"
+            return model.isLoop ? "\(points) · back to the start" : points
+        }
+    }
+
+    // MARK: Activity and options
+
+    private var activityPicker: some View {
+        HStack(spacing: 8) {
+            ForEach(ActivityKind.allCases) { kind in
+                let selected = kind == model.activity
+                Button {
+                    model.activity = kind
+                } label: {
+                    Label(kind.title, systemImage: kind.systemImage)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                        .background(selected ? kind.liveColor : Color.primary.opacity(0.07), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .sensoryFeedback(.selection, trigger: model.activity)
+    }
+
+    private var options: some View {
+        @Bindable var model = model
+        return HStack(spacing: 8) {
+            OptionChip(title: "Loop", systemImage: "arrow.triangle.2.circlepath",
+                       isOn: $model.isLoop, color: color)
+                .accessibilityHint("Ends the route where it started")
+            OptionChip(title: "My routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                       isOn: $showSaved, color: color)
+                .accessibilityLabel("Show saved routes")
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: Empty state and saving
+
+    private var hint: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hand.tap.fill")
+                .font(.title3)
+                .foregroundStyle(color)
+                .frame(width: 36)
+            Text("Drop points along the way you want to go. iWalk finds paths between them; drag a point to move it, or long-press it to delete.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+        )
+    }
+
+    private var saveButton: some View {
+        Button {
+            routeName = model.suggestedName
+            showingSave = true
+        } label: {
+            Label(model.editingRoute == nil ? "Save route" : "Update route",
+                  systemImage: model.editingRoute == nil ? "square.and.arrow.down.fill" : "checkmark")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(color, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(model.canSave ? 1 : 0.5)
+        .disabled(!model.canSave)
+    }
+}
+
+/// Distance, time and climb of the planned route, as three tinted tiles.
+private struct PlanStats: View {
+    let planned: PlannedRoute
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            tile("Distance", Format.distance(km: planned.distanceKm), "point.topleft.down.to.point.bottomright.curvepath")
+            tile("Time", Format.minutes(planned.durationMin), "clock")
+            tile("Climb", planned.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—", "arrow.up.right")
+        }
+    }
+
+    private func tile(_ title: String, _ value: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(color)
+                .labelStyle(.titleAndIcon)
+            Text(value)
+                .font(.title3.weight(.bold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An on/off option shown as a capsule: filled in the activity colour when on.
+private struct OptionChip: View {
+    let title: String
+    let systemImage: String
+    @Binding var isOn: Bool
+    let color: Color
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isOn ? "checkmark" : systemImage)
+                    .font(.footnote.weight(.bold))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(title).font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .foregroundStyle(isOn ? color : Color.secondary)
+            .background(isOn ? color.opacity(0.16) : Color.primary.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(isOn ? color.opacity(0.6) : .clear, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+/// A small round icon button for the panel header.
+private struct CircleIconButton: View {
+    let systemImage: String
+    let label: String
+    var tint: Color = .primary
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -462,7 +657,7 @@ private struct PlannerPill: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
-                        .background(RouteStyle.planned, in: Circle())
+                        .background(model.activity.liveColor, in: Circle())
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title).font(.subheadline.weight(.semibold))
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -493,6 +688,7 @@ private struct PlannerPill: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.circle)
+                .tint(model.activity.liveColor)
                 .accessibilityLabel(model.editingRoute == nil ? "Save route" : "Update route")
             }
         }

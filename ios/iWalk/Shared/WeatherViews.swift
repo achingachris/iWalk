@@ -118,6 +118,8 @@ struct ForecastTarget: Identifiable {
 /// A one-line forecast for right now, that opens the full forecast.
 struct ForecastButton: View {
     let target: ForecastTarget
+    /// Just the weather symbol and temperature, for a row it shares with other buttons.
+    var compact = false
     @Environment(NetworkMonitor.self) private var network
     @State private var now: WeatherService.Hour?
     @State private var showing = false
@@ -126,6 +128,21 @@ struct ForecastButton: View {
         Button {
             showing = true
         } label: {
+            if compact {
+                HStack(spacing: 6) {
+                    if let now {
+                        Image(systemName: now.condition.symbol(isDay: now.isDay)).symbolRenderingMode(.multicolor)
+                        Text(Weather.temperature(now.temperature)).monospacedDigit()
+                    } else {
+                        Image(systemName: "cloud.sun")
+                    }
+                    Image(systemName: "calendar.badge.clock").foregroundStyle(.tint)
+                }
+                .font(.subheadline.weight(.semibold))
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Weather and plan a time")
+            } else {
             HStack(spacing: 8) {
                 if let now {
                     Image(systemName: now.condition.symbol(isDay: now.isDay)).symbolRenderingMode(.multicolor)
@@ -140,6 +157,7 @@ struct ForecastButton: View {
             }
             .font(.subheadline)
             .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .task(id: "\(target.id)-\(network.isOnline)") {

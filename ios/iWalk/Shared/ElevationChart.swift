@@ -8,6 +8,8 @@ struct ElevationChart: View {
     let intervalM: Double
     var selectedKm: Binding<Double?> = .constant(nil)
     var color: Color = RouteStyle.saved
+    /// For small spaces: no axis titles and fewer height marks, so the line gets the room.
+    var compact = false
 
     private var points: [(km: Double, m: Double)] {
         elevation.enumerated().map { (Double($0.offset) * intervalM / 1000, $0.element) }
@@ -23,8 +25,11 @@ struct ElevationChart: View {
     }
 
     var body: some View {
-        let lo = (elevation.min() ?? 0) - 5
-        let hi = (elevation.max() ?? 0) + 5
+        // At least 20 m of height, so a flat route draws as a flat line and not a jagged one.
+        let low = elevation.min() ?? 0, high = elevation.max() ?? 0
+        let pad = max(5, (20 - (high - low)) / 2)
+        let lo = low - pad
+        let hi = high + pad
         Chart {
             ForEach(points, id: \.km) { p in
                 AreaMark(x: .value("km", p.km), yStart: .value("Base", lo), yEnd: .value("m", p.m))
@@ -58,7 +63,40 @@ struct ElevationChart: View {
         .chartXSelection(value: Binding(
             get: { selectedKm.wrappedValue },
             set: { if let km = $0 { selectedKm.wrappedValue = min(max(km, 0), totalKm) } }))
-        .chartXAxisLabel("km")
-        .chartYAxisLabel("m")
+        .modifier(CompactAxes(enabled: compact))
+    }
+}
+
+/// Compact: two height marks and three distance marks, each with its unit, and no axis titles.
+/// Otherwise the usual marks with "km" and "m" titles.
+private struct CompactAxes: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .chartYAxis {
+                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 2)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let m = value.as(Double.self) { Text("\(Int(m)) m") }
+                        }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 3)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let km = value.as(Double.self) {
+                                Text("\(km.formatted(.number.precision(.fractionLength(0...1)))) km")
+                            }
+                        }
+                    }
+                }
+        } else {
+            content
+                .chartXAxisLabel("km")
+                .chartYAxisLabel("m")
+        }
     }
 }
