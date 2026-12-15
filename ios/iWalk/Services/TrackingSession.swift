@@ -2,7 +2,6 @@ import CoreLocation
 import Foundation
 import HealthKit
 import SwiftData
-import UIKit
 import iWalkCore
 import iWalkStore
 
@@ -135,12 +134,10 @@ final class TrackingSession {
             switch detector.update(distanceM: match.distanceM) {
             case .wentOffRoute:
                 isOffRoute = true
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 liveActivity.update(contentState, force: true)
                 return
             case .backOnRoute:
                 isOffRoute = false
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
                 liveActivity.update(contentState, force: true)
                 return
             case nil:

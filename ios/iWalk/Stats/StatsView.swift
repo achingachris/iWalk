@@ -331,7 +331,7 @@ struct StatsView: View {
                     let km = dayKm[day]
                     VStack(spacing: 4) {
                         Circle()
-                            .fill(km.map { StatsPalette.heat($0 / weekPeak) } ?? Color(.tertiarySystemFill))
+                            .fill(km.map { AnyShapeStyle(StatsPalette.heat($0 / weekPeak)) } ?? AnyShapeStyle(.fill.tertiary))
                             .frame(width: dayDot, height: dayDot)
                             .overlay {
                                 if let km {
@@ -440,7 +440,7 @@ struct StatsView: View {
                             let count = grid[day][slot.rawValue]
                             let share = Double(count) / Double(peak)
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(count == 0 ? Color(.tertiarySystemFill) : StatsPalette.heat(share))
+                                .fill(count == 0 ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(StatsPalette.heat(share)))
                                 .overlay {
                                     if count > 0 {
                                         Text("\(count)")
@@ -578,7 +578,7 @@ enum StatsPalette {
     static func heat(_ t: Double) -> Color {
         let t = min(max(t, 0), 1) * Double(stops.count - 1)
         let i = min(Int(t), stops.count - 2)
-        return mix(stops[i], stops[i + 1], t - Double(i))
+        return stops[i].mix(with: stops[i + 1], by: t - Double(i), in: .device)
     }
 
     /// Text on a heat colour: white on the dark end, black on the bright end.
@@ -595,11 +595,5 @@ enum StatsPalette {
         case "map", "map.fill", "globe.europe.africa.fill": .teal
         default: .green
         }
-    }
-
-    private static func mix(_ a: Color, _ b: Color, _ t: Double) -> Color {
-        let x = UIColor(a).cgColor.components ?? [0, 0, 0, 1], y = UIColor(b).cgColor.components ?? [0, 0, 0, 1]
-        func c(_ i: Int) -> Double { Double(x[min(i, x.count - 1)]) * (1 - t) + Double(y[min(i, y.count - 1)]) * t }
-        return Color(red: c(0), green: c(1), blue: c(2))
     }
 }

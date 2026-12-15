@@ -191,10 +191,12 @@ struct PlannerView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Could not save", isPresented: .constant(saveError != nil)) {
-            Button("OK") { saveError = nil }
-        } message: {
-            Text(saveError ?? "")
+        .alert("Could not save",
+               isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
+               presenting: saveError) { _ in
+            Button("OK") {}
+        } message: { error in
+            Text(error)
         }
     }
 

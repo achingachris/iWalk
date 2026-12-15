@@ -36,7 +36,7 @@ struct RootView: View {
         .sheet(isPresented: $services.showingSettings) {
             SettingsView()
         }
-        .fullScreenCover(isPresented: .constant(tracking.state != .idle || mirror.isActive)) {
+        .fullScreenCover(isPresented: workoutShown) {
             LiveWorkoutView()
         }
         .task { await services.requestHealthAuthorization() }
@@ -51,9 +51,15 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(3))   // let a sync or import settle first
             await OfflineMaps.shared.downloadMissing(in: context, look: mapLook)
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            mirror.isForeground = phase == .active
             if phase == .active { mirror.startLiveActivityIfPossible() }
         }
+    }
+
+    /// Only the workout itself ends the live screen, so the setter ignores dismissal.
+    private var workoutShown: Binding<Bool> {
+        Binding(get: { tracking.state != .idle || mirror.isActive }, set: { _ in })
     }
 
     private struct OfflineTrigger: Equatable {

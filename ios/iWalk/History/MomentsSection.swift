@@ -184,7 +184,7 @@ struct MomentsSection: View {
     // MARK: Pieces
 
     private func tile(_ item: WalkMedia) -> some View {
-        Color(.tertiarySystemFill)
+        Rectangle().fill(.fill.tertiary)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image = thumbnails[item.id] {
@@ -388,7 +388,7 @@ private struct SuggestionThumb: View {
 
     var body: some View {
         ZStack {
-            Color(.tertiarySystemFill)
+            Rectangle().fill(.fill.tertiary)
             if let image { Image(uiImage: image).resizable().scaledToFill() }
         }
         .frame(width: size, height: size)
@@ -471,7 +471,7 @@ struct VoiceNoteSheet: View {
                 .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                 .monospacedDigit()
             Capsule()
-                .fill(Color(.tertiarySystemFill))
+                .fill(.fill.tertiary)
                 .frame(height: 8)
                 .overlay(alignment: .leading) {
                     GeometryReader { g in

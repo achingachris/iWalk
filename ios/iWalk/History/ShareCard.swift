@@ -124,7 +124,7 @@ struct ShareWalkSheet: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Color(.secondarySystemBackground)
+                    Rectangle().fill(.background.secondary)
                     Image(systemName: "map").foregroundStyle(.secondary)
                 }
             }

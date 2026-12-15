@@ -10,12 +10,18 @@ struct LiveWorkoutView: View {
     @Environment(MirroredWorkout.self) private var mirror
     @Environment(NetworkMonitor.self) private var network
 
+    private var isOffRoute: Bool { mirror.isActive ? mirror.isOffRoute : tracking.isOffRoute }
+
     var body: some View {
-        if mirror.isActive {
-            MirroredView()
-        } else {
-            PhoneTrackingView()
+        Group {
+            if mirror.isActive {
+                MirroredView()
+            } else {
+                PhoneTrackingView()
+            }
         }
+        // Going off the planned route warns; getting back on it confirms.
+        .sensoryFeedback(trigger: isOffRoute) { _, offRoute in offRoute ? .warning : .success }
     }
 }
 
@@ -53,7 +59,7 @@ private struct PhoneTrackingView: View {
                     RouteShapeView(planned: tracking.route?.coords ?? [],
                                    track: tracking.track.points.map(\.coordinate),
                                    current: tracking.currentLocation)
-                        .background(Color(.secondarySystemBackground))
+                        .background(.background.secondary)
                 } else {
                     Map(initialPosition: .userLocation(followsHeading: false, fallback: .automatic)) {
                         LiveRouteContent(route: tracking.route, alongKm: data.alongKm,
@@ -113,8 +119,8 @@ private struct PhoneTrackingView: View {
             .padding(.top, 18)
             .padding(.bottom, 8)
             .background {
-                Color(.systemBackground)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
                     .ignoresSafeArea(edges: .bottom)
             }
@@ -168,7 +174,7 @@ private struct MirroredView: View {
                                    routeColor: RouteStyle.original, current: current)
                 } else {
                     RouteShapeView(planned: route?.coords ?? [], current: current)
-                        .background(Color(.secondarySystemBackground))
+                        .background(.background.secondary)
                 }
                 VStack(spacing: 8) {
                     Label(mirror.isConnected ? "Recording on Apple Watch" : "Watch out of range. Still recording on the Watch.",
@@ -198,8 +204,8 @@ private struct MirroredView: View {
             .padding(.top, 18)
             .padding(.bottom, 8)
             .background {
-                Color(.systemBackground)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
                     .ignoresSafeArea(edges: .bottom)
             }

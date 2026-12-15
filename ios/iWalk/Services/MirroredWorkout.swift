@@ -1,6 +1,5 @@
 import Foundation
 import HealthKit
-import UIKit
 import iWalkCore
 
 /// Receives a Watch workout mirrored to the iPhone (watchOS 10+ `startMirroringToCompanionDevice`).
@@ -14,6 +13,8 @@ final class MirroredWorkout: NSObject {
     private(set) var startedAt: Date?
     private(set) var activity: ActivityKind = .walk
     private(set) var latest: MirrorUpdate?
+    /// Set by RootView from `scenePhase`: Live Activities can only start in the foreground.
+    var isForeground = false
     private var latestReceivedAt: Date?
     /// The route's length: the Watch starts "remaining" at the full route, so the largest seen.
     private var routeTotalKm: Double?
@@ -50,11 +51,12 @@ final class MirroredWorkout: NSObject {
 
     /// Live Activities can only be started from the foreground; RootView calls this again on activation.
     func startLiveActivityIfPossible() {
-        guard isActive, !liveActivity.isRunning, UIApplication.shared.applicationState == .active else { return }
+        guard isActive, !liveActivity.isRunning, isForeground else { return }
         liveActivity.start(routeName: latest?.routeName ?? activity.title, activity: activity, state: contentState)
     }
 
     var isPaused: Bool { latest?.isPaused ?? false }
+    var isOffRoute: Bool { latest?.offRoute ?? false }
     var distanceKm: Double { latest?.distanceKm ?? 0 }
     var heartRate: Double? { latest?.heartRate }
 
@@ -93,9 +95,6 @@ final class MirroredWorkout: NSObject {
         }
         latestReceivedAt = .now
         isConnected = true
-        if update.offRoute != wasOff {
-            UINotificationFeedbackGenerator().notificationOccurred(update.offRoute ? .warning : .success)
-        }
         startLiveActivityIfPossible()
         liveActivity.update(contentState, force: update.offRoute != wasOff || update.isPaused != wasPaused)
     }

@@ -94,7 +94,7 @@ struct RouteMap: View {
                            track: track, current: highlight)
         } else {
             RouteShapeView(planned: route, track: track, current: highlight, plannedColor: routeColor)
-                .background(Color(.secondarySystemBackground))
+                .background(.background.secondary)
         }
     }
 }
