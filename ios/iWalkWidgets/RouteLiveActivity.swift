@@ -16,8 +16,8 @@ struct RouteLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RouteActivityAttributes.self) { context in
             LockScreenView(attributes: context.attributes, state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.82))
-                .activitySystemActionForegroundColor(.white)
+                // nil keeps the system's own Lock Screen material, which follows light and dark.
+                .activityBackgroundTint(nil)
         } dynamicIsland: { context in
             let kind = context.attributes.activity
             let state = context.state
@@ -30,17 +30,23 @@ struct RouteLiveActivity: Widget {
                     ElapsedText(start: state.startedAt)
                         .font(.title3.monospacedDigit().bold())
                         .foregroundStyle(kind.liveColor)
-                        .frame(maxWidth: 90)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: 90, alignment: .trailing)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.routeName).font(.headline).lineLimit(1)
+                    Text(context.attributes.routeName)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 10) {
-                        ProgressSection(kind: kind, state: state)
+                    // The expanded island is shorter than the Lock Screen, so the headline is smaller.
+                    VStack(spacing: 6) {
+                        ProgressSection(kind: kind, state: state, headline: .headline)
                         StatsRow(kind: kind, state: state)
                     }
-                    .padding(.top, 4)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 }
             } compactLeading: {
                 if state.offRoute {
@@ -49,23 +55,28 @@ struct RouteLiveActivity: Widget {
                     Image(systemName: kind.systemImage).foregroundStyle(kind.liveColor)
                 }
             } compactTrailing: {
-                if let fraction = state.fraction {
-                    HStack(spacing: 4) {
-                        Text("\(Int(fraction * 100))%")
-                            .font(.caption.bold().monospacedDigit())
-                            .foregroundStyle(kind.liveColor)
-                        MiniRing(fraction: fraction, color: kind.liveColor)
-                            .frame(width: 16, height: 16)
+                Group {
+                    if let fraction = state.fraction {
+                        HStack(spacing: 4) {
+                            Text("\(Int(fraction * 100))%")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                            RouteRing(value: fraction, color: kind.liveColor)
+                                .frame(width: 16, height: 16)
+                        }
+                    } else {
+                        Text(Format.distance(km: state.distanceKm))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                     }
-                } else {
-                    Text(Format.distance(km: state.distanceKm))
-                        .font(.caption.bold().monospacedDigit())
-                        .foregroundStyle(kind.liveColor)
                 }
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(kind.liveColor)
             } minimal: {
-                MiniRing(fraction: state.fraction ?? state.distanceKm.truncatingRemainder(dividingBy: 1),
-                         color: kind.liveColor)
+                RouteRing(value: state.fraction ?? state.distanceKm.truncatingRemainder(dividingBy: 1),
+                          color: kind.liveColor)
                     .overlay {
+                        // Fixed: the minimal presentation is a fixed-size circle.
                         Image(systemName: kind.systemImage).font(.system(size: 9, weight: .bold))
                     }
             }
@@ -93,23 +104,25 @@ private struct LockScreenView: View {
                         Text(state.fromWatch ? "LIVE · Apple Watch" : "LIVE")
                             .font(.caption2.weight(.heavy))
                             .foregroundStyle(.red)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
                 ElapsedText(start: state.startedAt)
-                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.title.bold().monospacedDigit())
+                    .fontDesign(.rounded)
                     .foregroundStyle(kind.liveColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .frame(maxWidth: 110, alignment: .trailing)
             }
-            ProgressSection(kind: kind, state: state)
+            ProgressSection(kind: kind, state: state, headline: .title3)
             StatsRow(kind: kind, state: state)
         }
-        .foregroundStyle(.white)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background {
-            kind.liveColor.opacity(0.16)
-        }
+        // The Lock Screen gives an activity at most 160 pt, so the largest sizes would clip.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }
 
@@ -132,6 +145,7 @@ private struct ActivityBadge: View {
 private struct ProgressSection: View {
     let kind: ActivityKind
     let state: RouteActivityAttributes.ContentState
+    let headline: Font
 
     var body: some View {
         let fraction = state.fraction
@@ -144,29 +158,39 @@ private struct ProgressSection: View {
                         .foregroundStyle(.red)
                 } else if let fraction {
                     Text("\(Int(fraction * 100))%")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded).monospacedDigit())
+                        .font(headline.weight(.heavy).monospacedDigit())
+                        .fontDesign(.rounded)
                         .foregroundStyle(kind.liveColor)
-                    Text("done").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                    Text("done")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("Km \(Int(state.distanceKm) + 1)")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .font(headline.weight(.heavy).monospacedDigit())
+                        .fontDesign(.rounded)
                         .foregroundStyle(kind.liveColor)
                 }
-                Spacer()
-                if let remaining = state.remainingKm {
-                    Text(remaining < 0.05 ? "Almost there" : "\(Format.distance(km: remaining)) left")
-                        .font(.subheadline.weight(.bold))
-                } else {
-                    Text("\(Int(((1 - value) * 1000).rounded())) m to next km")
-                        .font(.subheadline.weight(.bold))
+                Spacer(minLength: 8)
+                Group {
+                    if let remaining = state.remainingKm {
+                        Text(remaining < 0.05 ? "Almost there" : "\(Format.distance(km: remaining)) left")
+                    } else {
+                        Text("\(Int(((1 - value) * 1000).rounded())) m to next km")
+                    }
                 }
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             }
+            .lineLimit(1)
             JourneyBar(value: value, color: kind.liveColor, icon: kind.systemImage, quarters: fraction != nil)
                 .frame(height: 22)
         }
     }
 }
 
+/// A system progress bar with the route's markers laid over it: the walker, a light at each
+/// quarter and a flag at the end. The markers keep fixed sizes so they line up with the bar.
 private struct JourneyBar: View {
     let value: Double
     let color: Color
@@ -174,37 +198,40 @@ private struct JourneyBar: View {
     let quarters: Bool
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let x = width * value
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.15)).frame(height: 10)
-                Capsule()
-                    .fill(color)
-                    .frame(width: max(10, x), height: 10)
-                if quarters {
-                    ForEach(1..<4, id: \.self) { q in
-                        let reached = Double(q) / 4 <= value
-                        Circle()
-                            .fill(reached ? Color.white : Color.white.opacity(0.35))
-                            .frame(width: 4, height: 4)
-                            .offset(x: width * Double(q) / 4 - 2)
+        ProgressView(value: value)
+            .progressViewStyle(.linear)
+            .tint(color)
+            .overlay {
+                GeometryReader { geo in
+                    let width = geo.size.width
+                    let x = width * value
+                    ZStack(alignment: .leading) {
+                        Color.clear
+                        if quarters {
+                            ForEach(1..<4, id: \.self) { q in
+                                let reached = Double(q) / 4 <= value
+                                Circle()
+                                    .fill(reached ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                                    .frame(width: 4, height: 4)
+                                    .offset(x: width * Double(q) / 4 - 2)
+                            }
+                        }
+                        Image(systemName: "flag.checkered")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(value >= 1 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                            .offset(x: width - 12)
+                        Image(systemName: icon)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(color, in: Circle())
+                            .overlay(Circle().stroke(.background, lineWidth: 2))
+                            .offset(x: min(max(x - 11, 0), width - 22))
                     }
                 }
-                Image(systemName: "flag.checkered")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(value >= 1 ? Color.green : Color.white.opacity(0.6))
-                    .offset(x: width - 12)
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(color))
-                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                    .offset(x: min(max(x - 11, 0), width - 22))
+                .frame(height: 22)
             }
-            .frame(maxHeight: .infinity)
-        }
+            .accessibilityLabel("Route progress")
     }
 }
 
@@ -239,7 +266,7 @@ private struct StatsRow: View {
         var body: some View {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(tint)
                 value
                     .font(.footnote.monospacedDigit().bold())
@@ -247,25 +274,21 @@ private struct StatsRow: View {
                     .minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(tint.opacity(0.24), in: Capsule())
+            .padding(.vertical, 6)
+            .background(.fill.tertiary, in: Capsule())
         }
     }
 }
 
-private struct MiniRing: View {
-    let fraction: Double
+/// A system circular progress view in the route's colour, for the compact and minimal island.
+private struct RouteRing: View {
+    let value: Double
     let color: Color
 
     var body: some View {
-        ZStack {
-            Circle().stroke(.white.opacity(0.2), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: max(fraction, 0.02))
-                .stroke(color,
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
+        ProgressView(value: min(max(value, 0), 1))
+            .progressViewStyle(.circular)
+            .tint(color)
     }
 }
 
