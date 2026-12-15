@@ -24,12 +24,18 @@
 	<string>$(IWALK_API_KEY)</string>
 	<key>IWalkBaseURL</key>
 	<string>$(IWALK_BASE_URL)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>iWalk uses the camera to add photos and videos to your walks.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>iWalk reads your workouts and heart rate to show your history.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>iWalk saves your walks, hikes and runs, with their route, to Health.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>iWalk uses your location to follow your route and record your walk, hike or run, even with no internet.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>iWalk uses the microphone to record voice notes on your walks.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>iWalk finds the photos you took during a walk, so you can add them to it.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

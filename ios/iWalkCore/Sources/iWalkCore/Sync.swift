@@ -127,6 +127,28 @@ public enum GPX {
         return s
     }
 
+    /// A recorded walk, with each point's time and GPS altitude.
+    public static func document(name: String, activity: ActivityKind, track: [TrackPoint]) -> String {
+        let iso = ISO8601DateFormatter()
+        var s = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="iWalk" xmlns="http://www.topografix.com/GPX/1/1">
+          <metadata><name>\(escape(name))</name></metadata>
+          <trk>
+            <name>\(escape(name))</name>
+            <type>\(activity.rawValue)</type>
+            <trkseg>
+
+        """
+        for p in track {
+            s += "      <trkpt lat=\"\(p.latitude)\" lon=\"\(p.longitude)\">"
+            if let alt = p.altitude { s += "<ele>\(String(format: "%.1f", alt))</ele>" }
+            s += "<time>\(iso.string(from: p.timestamp))</time></trkpt>\n"
+        }
+        s += "    </trkseg>\n  </trk>\n</gpx>\n"
+        return s
+    }
+
     private static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")

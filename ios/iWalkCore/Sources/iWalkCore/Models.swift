@@ -130,6 +130,8 @@ public struct TrackPoint: Codable, Hashable, Sendable {
 
 public enum SessionSource: String, Codable, Sendable {
     case phone, watch
+    /// Imported from Apple Health (a workout recorded by another app or device).
+    case health
 }
 
 /// A recorded workout. Created once on whichever device recorded it, never edited.

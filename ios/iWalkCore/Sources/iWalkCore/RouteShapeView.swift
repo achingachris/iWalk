@@ -1,24 +1,30 @@
 import SwiftUI
 
-/// Draws a planned route (grey) and a recorded track (tint) on a plain background.
-/// Used on the Watch (no tiles) and on the iPhone when map tiles are unavailable offline.
+/// Draws a planned route and a recorded track (orange) on a plain background, with start and
+/// finish markers. Used on the Watch (no tiles), for list placeholders, and on the iPhone when map
+/// tiles are unavailable offline.
 public struct RouteShapeView: View {
     public var planned: [Coordinate]
     public var track: [Coordinate]
     public var current: Coordinate?
+    public var plannedColor: Color
     public var lineWidth: CGFloat
 
-    public init(planned: [Coordinate], track: [Coordinate] = [], current: Coordinate? = nil, lineWidth: CGFloat = 4) {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(planned: [Coordinate], track: [Coordinate] = [], current: Coordinate? = nil,
+                plannedColor: Color = .gray, lineWidth: CGFloat = 4) {
         self.planned = planned
         self.track = track
         self.current = current
+        self.plannedColor = plannedColor
         self.lineWidth = lineWidth
     }
 
     public var body: some View {
         Canvas { context, size in
             let all = planned + track + (current.map { [$0] } ?? [])
-            guard let projection = Projection(points: all, size: size, padding: lineWidth * 3) else { return }
+            guard let projection = Projection(points: all, size: size, padding: lineWidth * 4) else { return }
 
             func path(_ coords: [Coordinate]) -> Path {
                 var p = Path()
@@ -29,26 +35,39 @@ public struct RouteShapeView: View {
                 return p
             }
 
-            let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-            if planned.count > 1 {
-                context.stroke(path(planned), with: .color(.gray.opacity(0.6)), style: style)
+            func circle(at c: Coordinate, radius r: CGFloat) -> Path {
+                let pt = projection.point(c)
+                return Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2))
             }
-            if let start = planned.first {
-                let pt = projection.point(start)
-                context.fill(Path(ellipseIn: CGRect(x: pt.x - lineWidth * 1.5, y: pt.y - lineWidth * 1.5,
-                                                    width: lineWidth * 3, height: lineWidth * 3)),
-                             with: .color(.green))
+
+            // The casing contrasts with the background: light outline in light mode, dark in dark.
+            let casing: Color = colorScheme == .dark ? .black.opacity(0.6) : .white
+            func line(_ coords: [Coordinate], _ color: Color) {
+                let p = path(coords)
+                context.stroke(p, with: .color(casing),
+                               style: StrokeStyle(lineWidth: lineWidth + 3, lineCap: .round, lineJoin: .round))
+                context.stroke(p, with: .color(color),
+                               style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             }
-            if track.count > 1 {
-                context.stroke(path(track), with: .color(.orange), style: style)
+
+            if planned.count > 1 { line(planned, track.count > 1 ? plannedColor.opacity(0.7) : plannedColor) }
+            if track.count > 1 { line(track, .orange) }
+
+            // Ends of whichever line is the main one: the track when there is one.
+            let main = track.count > 1 ? track : planned
+            if let start = main.first, let end = main.last {
+                let r = lineWidth * 1.6
+                if Geo.distance(start, end) > 50 {
+                    context.fill(circle(at: end, radius: r), with: .color(Color(white: 0.12)))
+                    context.stroke(circle(at: end, radius: r), with: .color(.white), lineWidth: 1.5)
+                }
+                context.fill(circle(at: start, radius: r), with: .color(.green))
+                context.stroke(circle(at: start, radius: r), with: .color(.white), lineWidth: 1.5)
             }
             if let current {
-                let pt = projection.point(current)
                 let r = lineWidth * 2
-                context.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
-                             with: .color(.blue))
-                context.stroke(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
-                               with: .color(.white), lineWidth: 2)
+                context.fill(circle(at: current, radius: r), with: .color(.blue))
+                context.stroke(circle(at: current, radius: r), with: .color(.white), lineWidth: 2)
             }
         }
         .accessibilityLabel("Route outline")

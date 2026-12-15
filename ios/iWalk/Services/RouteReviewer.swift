@@ -31,37 +31,67 @@ final class RouteReviewer {
     static let minimumNewRouteM = 200.0
 
     /// Reviews every finished walk that hasn't been checked yet: walks that followed a route are
-    /// compared with it, and walks without a route are saved as new routes.
+    /// compared with it, and walks without a route are saved as new routes. Walks imported from
+    /// Health are only linked to a route they followed; they become routes when the user asks.
+    ///
+    /// Runs in its own task, so a view task that restarts (History filling during a sync)
+    /// doesn't cancel it halfway; walks that arrive while it runs get another pass.
     func reviewPending() async {
-        guard !isChecking else { return }
+        guard !isChecking else {
+            rerunRequested = true
+            return
+        }
         isChecking = true
-        defer { isChecking = false }
+        await Task { @MainActor in
+            repeat {
+                rerunRequested = false
+                await reviewPass()
+            } while rerunRequested
+        }.value
+        isChecking = false
+    }
 
+    private var rerunRequested = false
+
+    private func reviewPass() async {
         let unchecked = (try? context.fetch(FetchDescriptor<SessionRecord>(
             predicate: #Predicate { $0.routeReviewRaw == nil },
             sortBy: [SortDescriptor(\.start)]
         ))) ?? []
 
         var routesChanged = relinkDuplicateRoutes()
-        for session in unchecked {
+        var shapes = RouteShapes(context: context)
+        for (i, session) in unchecked.enumerated() {
+            MediaStore.attachCaptures(to: session, in: context)   // photos and notes taken during it
+            let track = session.trackPoints.map(\.coordinate)
             if session.routeId == nil {
                 // A walk started without a route: if it mostly followed a saved route, treat it
                 // as a walk of that route (and review the differences) rather than a new route.
-                if let match = bestMatchingRoute(for: session.trackPoints.map(\.coordinate)) {
+                if let match = bestMatchingRoute(for: track, in: shapes) {
                     session.routeId = match.id
                     session.routeName = match.name
+                    if session.source == .health {
+                        session.routeReview = .matched   // old walks don't propose route changes
+                        continue
+                    }
+                } else if session.source == .health {
+                    session.routeReview = .dismissed     // "Save as route" is up to the user
+                    continue
                 } else {
-                    if await createRoute(from: session) { routesChanged = true }
+                    if await createRoute(from: session, track: track, automatic: true) != nil {
+                        routesChanged = true
+                        shapes = RouteShapes(context: context)
+                    }
                     continue
                 }
             }
+            if i % 20 == 19 { try? context.save() }
             guard let routeId = session.routeId,
                   let route = try? context.fetch(FetchDescriptor<RouteRecord>(
                       predicate: #Predicate { $0.id == routeId })).first else {
                 session.routeReview = .dismissed   // the route was deleted
                 continue
             }
-            let track = session.trackPoints.map(\.coordinate)
             let comparison = RouteComparison.compare(track: track, planned: RouteGeometry(route.coords))
             guard comparison.differs else {
                 session.routeReview = .matched
@@ -79,29 +109,56 @@ final class RouteReviewer {
                 session.routeProposal = proposal(from: snapped, replacing: route.dto)
                 session.routeReview = .pending
                 lastError = nil
-            } catch {
+            } catch where Self.isNetworkError(error) {
                 lastError = "Couldn't check a walk against its route: \(error.localizedDescription)"
+            } catch {
+                session.routeReview = .dismissed   // outside the server's map, or a track it can't match
             }
         }
         try? context.save()
+        if await nameImportedWalks() { routesChanged = true }
         if routesChanged { sync.routesChanged() }   // new routes go to the Watch too
     }
 
+    /// Saved routes' shapes and bounding boxes, decoded once per review pass.
+    private struct RouteShapes {
+        struct Shape { let route: RouteRecord; let coords: [Coordinate]; let box: GeoBox }
+        let shapes: [Shape]
+
+        init(context: ModelContext) {
+            shapes = ((try? context.fetch(FetchDescriptor<RouteRecord>())) ?? []).compactMap { route in
+                let coords = route.coords
+                guard coords.count > 1, let box = GeoBox(coords) else { return nil }
+                return Shape(route: route, coords: coords, box: box)
+            }
+        }
+    }
+
     /// The saved route a track mostly followed: at least half of the walk within 40 m of it.
-    /// Picks the closest fit when several qualify.
-    private func bestMatchingRoute(for track: [Coordinate], excluding excluded: UUID? = nil) -> RouteRecord? {
-        guard Geo.length(of: track) >= Self.minimumNewRouteM,
-              let routes = try? context.fetch(FetchDescriptor<RouteRecord>()) else { return nil }
+    /// Picks the closest fit when several qualify. Routes in another area are skipped unchecked.
+    private func bestMatchingRoute(for track: [Coordinate], in shapes: RouteShapes,
+                                   excluding excluded: UUID? = nil) -> RouteRecord? {
+        guard Geo.length(of: track) >= Self.minimumNewRouteM, let trackBox = GeoBox(track) else { return nil }
+        let near = trackBox.padded(byM: 100)
         var best: (route: RouteRecord, onRoute: Double)?
-        for route in routes where route.id != excluded {
-            let coords = route.coords
-            guard coords.count > 1 else { continue }
-            let result = RouteComparison.compare(track: track, planned: RouteGeometry(coords))
+        for shape in shapes.shapes where shape.route.id != excluded && shape.box.intersects(near) {
+            let result = RouteComparison.compare(track: track, planned: RouteGeometry(shape.coords))
             guard result.trackM > 0 else { continue }
             let onRoute = 1 - result.offRouteM / result.trackM
-            if onRoute >= 0.5, onRoute > (best?.onRoute ?? 0) { best = (route, onRoute) }
+            if onRoute >= 0.5, onRoute > (best?.onRoute ?? 0) { best = (shape.route, onRoute) }
         }
         return best?.route
+    }
+
+    private func bestMatchingRoute(for track: [Coordinate], excluding excluded: UUID? = nil) -> RouteRecord? {
+        bestMatchingRoute(for: track, in: RouteShapes(context: context), excluding: excluded)
+    }
+
+    /// No connection, a timeout or a cancelled request: worth trying again later. Anything else
+    /// (the server has no map there, or can't match the track) won't change by retrying.
+    static func isNetworkError(_ error: Error) -> Bool {
+        error is URLError || error is CancellationError
+            || { if case PlanningError.server(let status, _) = error { status >= 500 } else { false } }()
     }
 
     /// Repairs walks that were saved as a new route although they mostly followed an existing
@@ -135,40 +192,144 @@ final class RouteReviewer {
         return changed
     }
 
-    /// Saves a walk that had no planned route as a new route: the track snapped to OSM paths,
-    /// with distance, time and elevation. Returns true if a route was created.
-    private func createRoute(from session: SessionRecord) async -> Bool {
-        let track = session.trackPoints.map(\.coordinate)
+    /// Saves a walk as a new route, named after the walk: the track matched to OSM paths, with
+    /// distance, time and elevation. Where the server can't match it (no map data there, no paths
+    /// nearby) the recorded track itself becomes the route.
+    ///
+    /// The automatic path (walks recorded without a route) waits until online, so the route can be
+    /// matched to paths; a walk the user saves offline uses its recorded track straight away.
+    @discardableResult
+    private func createRoute(from session: SessionRecord, track: [Coordinate], automatic: Bool) async -> RouteRecord? {
         guard Geo.length(of: track) >= Self.minimumNewRouteM else {
-            session.routeReview = .dismissed   // too short to be worth a route
-            return false
+            if automatic { session.routeReview = .dismissed }   // too short to be worth a route
+            lastError = automatic ? nil : "This walk is too short to save as a route."
+            return nil
         }
-        // Snapping needs the server. Leave it unchecked until online.
-        guard network.isOnline, let valhalla = AppConfig.makeValhalla() else { return false }
-        do {
-            let snapped = try await valhalla.snap(track: track, activity: session.activity)
-            guard snapped.coords.count >= 2, snapped.distanceKm >= 0.05 else {
-                session.routeReview = .dismissed
-                return false
+        var planned: PlannedRoute?
+        if network.isOnline, let valhalla = AppConfig.makeValhalla() {
+            do {
+                let snapped = try await valhalla.snap(track: track, activity: session.activity)
+                if snapped.coords.count >= 2, snapped.distanceKm >= 0.05 { planned = snapped }
+            } catch where Self.isNetworkError(error) {
+                if automatic {
+                    lastError = "Couldn't save a walk as a route: \(error.localizedDescription)"
+                    return nil   // try again when the connection is back
+                }
+            } catch {
+                // Not on the server's map: fall back to the recorded track below.
             }
+        } else if automatic {
+            return nil   // match it to paths once online
+        }
+        let route = proposal(from: planned ?? recordedRoute(session, track: track),
+                             replacing: RouteDTO(id: UUID(), name: routeName(for: session),
+                                                 activity: session.activity, waypoints: [], isLoop: false,
+                                                 coords: [], distanceKm: 0, durationMin: 0, elevGainM: nil,
+                                                 elevProfile: nil, elevationIntervalM: nil))
+        let record = RouteRecord(route)
+        context.insert(record)
+        // Link the walk to its new route, so History shows the name and future walks can follow it.
+        session.routeId = route.id
+        session.routeName = route.name
+        session.routeReview = .created
+        session.routeProposal = nil
+        lastError = nil
+        return record
+    }
+
+    /// Saves a walk from History as a new route (any walk, including ones imported from Health
+    /// or already linked to another route). Returns the new route.
+    func saveAsRoute(_ session: SessionRecord) async throws -> RouteRecord {
+        let track = session.trackPoints.map(\.coordinate)
+        guard let route = await createRoute(from: session, track: track, automatic: false) else {
+            throw SaveError(message: lastError ?? "Couldn't save this walk as a route.")
+        }
+        try context.save()
+        sync.routesChanged()
+        return route
+    }
+
+    struct SaveError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// The walk's own name, unique among routes; a date-based name for walks without one.
+    private func routeName(for session: SessionRecord) -> String {
+        let base = session.name ?? session.routeName.map { "\($0) (walked)" } ?? {
             let f = DateFormatter()
             f.dateFormat = "d MMM HH:mm"
-            let template = RouteDTO(id: UUID(), name: "\(session.activity.title) \(f.string(from: session.start))",
-                                    activity: session.activity, waypoints: [], isLoop: false, coords: [],
-                                    distanceKm: 0, durationMin: 0, elevGainM: nil, elevProfile: nil,
-                                    elevationIntervalM: nil)
-            let route = proposal(from: snapped, replacing: template)
-            context.insert(RouteRecord(route))
-            // Link the walk to its new route, so History shows the name and future walks can follow it.
-            session.routeId = route.id
-            session.routeName = route.name
-            session.routeReview = .created
-            lastError = nil
-            return true
-        } catch {
-            lastError = "Couldn't save a walk as a route: \(error.localizedDescription)"
-            return false
+            return "\(session.activity.title) \(f.string(from: session.start))"
+        }()
+        let taken = Set(((try? context.fetch(FetchDescriptor<RouteRecord>())) ?? []).map(\.name))
+        guard taken.contains(base) else { return base }
+        var n = 2
+        while taken.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+
+    /// The recorded track as a route, for places the routing server doesn't cover: thinned, with
+    /// elevation from the GPS altitudes every 30 m when the walk recorded them.
+    private func recordedRoute(_ session: SessionRecord, track: [Coordinate]) -> PlannedRoute {
+        let coords = Geo.thin(track)
+        let lengthM = Geo.length(of: coords)
+        let interval = 30.0
+        var elevation: [Double]?
+        let points = session.trackPoints.filter { $0.altitude != nil }
+        if points.count >= max(2, session.trackPoints.count / 2) {
+            var cumulative = [0.0]
+            for i in 1..<points.count {
+                cumulative.append(cumulative[i - 1] + Geo.distance(points[i - 1].coordinate, points[i].coordinate))
+            }
+            var samples: [Double] = []
+            var j = 0
+            var d = 0.0
+            while d <= cumulative[cumulative.count - 1] {
+                while j < cumulative.count - 2, cumulative[j + 1] < d { j += 1 }
+                let span = cumulative[j + 1] - cumulative[j]
+                let t = span > 0 ? (d - cumulative[j]) / span : 0
+                let a = points[j].altitude!, b = points[j + 1].altitude!
+                samples.append(a + (b - a) * min(max(t, 0), 1))
+                d += interval
+            }
+            elevation = samples.count >= 2 ? samples : nil
         }
+        return PlannedRoute(coords: coords, distanceKm: lengthM / 1000,
+                            durationMin: session.end.timeIntervalSince(session.start) / 60,
+                            elevation: elevation, elevationIntervalM: elevation == nil ? nil : interval,
+                            source: .valhalla)
+    }
+
+    /// Names walks imported from Health before they were given names. A route made from one of
+    /// them, and not renamed since, takes the walk's new name. Returns true if a route was renamed.
+    private func nameImportedWalks() async -> Bool {
+        let health = SessionSource.health.rawValue
+        let unnamed = (try? context.fetch(FetchDescriptor<SessionRecord>(
+            predicate: #Predicate { $0.sourceRaw == health && $0.name == nil },
+            sortBy: [SortDescriptor(\.start)]
+        ))) ?? []
+        guard !unnamed.isEmpty else { return false }
+        var taken = WalkNamer.takenNames(in: context)
+        var renamed = false
+        for session in unnamed {
+            let name = await WalkNamer.shared.name(activity: session.activity, start: session.start,
+                                                   at: session.trackPoints.first?.coordinate, taken: taken)
+            session.name = name
+            taken.insert(name)
+            if session.routeReview == .created, let id = session.routeId,
+               let route = try? context.fetch(FetchDescriptor<RouteRecord>(predicate: #Predicate { $0.id == id })).first,
+               route.name == session.routeName {
+                route.name = name
+                route.updatedAt = .now
+                // Every walk of that route shows its new name.
+                for walk in (try? context.fetch(FetchDescriptor<SessionRecord>(predicate: #Predicate { $0.routeId == id }))) ?? [] {
+                    walk.routeName = name
+                }
+                renamed = true
+            }
+        }
+        try? context.save()
+        return renamed
     }
 
     /// The walked path as a route, keeping the original's id, name and activity.

@@ -10,6 +10,11 @@ struct RootView: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(RouteReviewer.self) private var reviewer
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var context
+    @AppStorage(OfflineMaps.enabledKey) private var offlineMapsEnabled = false
+    @AppStorage(MapLook.storageKey) private var mapLook: MapLook = .standard
+    @Query private var routes: [RouteRecord]
+    @Query private var sessions: [SessionRecord]
 
     /// Finished walks not yet compared with their route (or saved as a new route).
     @Query(filter: #Predicate<SessionRecord> { $0.routeReviewRaw == nil })
@@ -20,19 +25,15 @@ struct RootView: View {
     var body: some View {
         @Bindable var services = services
         TabView(selection: $services.selectedTab) {
-            Tab("Plan", systemImage: "map", value: AppServices.Tab.plan) {
-                PlannerView()
-            }
-            Tab("Routes", systemImage: "list.bullet", value: AppServices.Tab.routes) {
-                RoutesView()
-            }
-            Tab("History", systemImage: "clock.arrow.circlepath", value: AppServices.Tab.history) {
-                HistoryView()
-            }
-            .badge(pendingReviews.count)
-            Tab("Sync", systemImage: "applewatch.radiowaves.left.and.right", value: AppServices.Tab.sync) {
-                SyncDebugView()
-            }
+            Tab(value: AppServices.Tab.plan) { PlannerView().floatingTabContent() }
+            Tab(value: AppServices.Tab.routes) { RoutesView().floatingTabContent() }
+            Tab(value: AppServices.Tab.history) { HistoryView().floatingTabContent() }
+            Tab(value: AppServices.Tab.stats) { StatsView().floatingTabContent() }
+            Tab(value: AppServices.Tab.settings) { SettingsView().floatingTabContent() }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            FloatingTabBar(selection: $services.selectedTab, badge: pendingReviews.count,
+                           expanded: $services.tabBarExpanded)
         }
         .fullScreenCover(isPresented: .constant(tracking.state != .idle || mirror.isActive)) {
             LiveWorkoutView()
@@ -42,13 +43,35 @@ struct RootView: View {
         .task(id: ReviewTrigger(unreviewed: unreviewed.count, online: network.isOnline)) {
             await reviewer.reviewPending()
         }
+        // Keep offline maps up to date: on launch, when back online, and when routes or walks change.
+        .task(id: OfflineTrigger(enabled: offlineMapsEnabled, online: network.isOnline,
+                                 constrained: network.isConstrained, routes: routes.count, walks: sessions.count)) {
+            guard offlineMapsEnabled, network.isOnline, !network.isConstrained else { return }
+            try? await Task.sleep(for: .seconds(3))   // let a sync or import settle first
+            await OfflineMaps.shared.downloadMissing(in: context, look: mapLook)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { mirror.startLiveActivityIfPossible() }
         }
     }
 
+    private struct OfflineTrigger: Equatable {
+        let enabled, online, constrained: Bool
+        let routes, walks: Int
+    }
+
     private struct ReviewTrigger: Equatable {
         let unreviewed: Int
         let online: Bool
+    }
+}
+
+private extension View {
+    /// Hides the system tab bar (the floating one replaces it) and keeps the bottom free for it.
+    func floatingTabContent() -> some View {
+        toolbarVisibility(.hidden, for: .tabBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: FloatingTabBar.reservedHeight)
+            }
     }
 }

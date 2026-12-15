@@ -168,3 +168,144 @@ public struct RouteGeometry: Sendable {
         return found ? Match(distanceM: best, alongM: bestAlong) : nil
     }
 }
+
+extension Geo {
+    /// Initial bearing from `a` to `b`, in degrees clockwise from north (0..<360).
+    public static func bearing(_ a: Coordinate, _ b: Coordinate) -> Double {
+        let lat1 = a.latitude * .pi / 180, lat2 = b.latitude * .pi / 180
+        let dLon = (b.longitude - a.longitude) * .pi / 180
+        let y = sin(dLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        let deg = atan2(y, x) * 180 / .pi
+        return (deg + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    /// Smallest angle between two bearings, in degrees (0...180).
+    public static func turn(from a: Double, to b: Double) -> Double {
+        abs(((b - a + 540).truncatingRemainder(dividingBy: 360)) - 180)
+    }
+}
+
+/// A point on a route with the direction of travel there.
+public struct RoutePosition: Sendable, Hashable {
+    public let coordinate: Coordinate
+    /// Degrees clockwise from north.
+    public let bearing: Double
+}
+
+/// How a route's ends relate, shown as a badge on route cards.
+public enum RouteShapeKind: String, Sendable {
+    case loop, outAndBack, oneWay
+
+    public var title: String {
+        switch self {
+        case .loop: "Loop"
+        case .outAndBack: "Out and back"
+        case .oneWay: "One way"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .loop: "arrow.clockwise"
+        case .outAndBack: "arrow.left.arrow.right"
+        case .oneWay: "arrow.right"
+        }
+    }
+
+    /// Start and end within `endsWithinM` make a loop, unless most of the way out is walked again
+    /// on the way back, which makes it an out-and-back.
+    public static func classify(_ coords: [Coordinate], endsWithinM: Double = 50) -> RouteShapeKind {
+        guard let first = coords.first, let last = coords.last, coords.count > 2 else { return .oneWay }
+        guard Geo.distance(first, last) <= endsWithinM else { return .oneWay }
+        let geometry = RouteGeometry(coords)
+        let half = geometry.totalLengthM / 2
+        guard half > 100 else { return .loop }
+        let back = RouteGeometry(Array(coords[geometry.index(atM: half)...]))
+        var retraced = 0, samples = 0
+        var d = 25.0
+        while d < half {
+            if let p = geometry.position(atM: d), let m = back.nearest(to: p.coordinate) {
+                samples += 1
+                if m.distanceM <= 30 { retraced += 1 }
+            }
+            d += 50
+        }
+        return samples > 0 && Double(retraced) / Double(samples) >= 0.7 ? .outAndBack : .loop
+    }
+}
+
+extension RouteGeometry {
+    /// Index of the vertex that ends the segment containing `m` metres along the route.
+    func index(atM m: Double) -> Int {
+        guard coords.count > 1 else { return 0 }
+        let target = min(max(m, 0), totalLengthM)
+        var lo = 1, hi = coords.count - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if cumulative[mid] < target { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    /// The point `m` metres along the route (clamped to its ends), with the segment's bearing.
+    public func position(atM m: Double) -> RoutePosition? {
+        guard let first = coords.first else { return nil }
+        guard coords.count > 1 else { return RoutePosition(coordinate: first, bearing: 0) }
+        let target = min(max(m, 0), totalLengthM)
+        let i = index(atM: target)
+        let a = coords[i - 1], b = coords[i]
+        let segment = cumulative[i] - cumulative[i - 1]
+        let t = segment > 0 ? (target - cumulative[i - 1]) / segment : 0
+        let c = Coordinate(latitude: a.latitude + t * (b.latitude - a.latitude),
+                           longitude: a.longitude + t * (b.longitude - a.longitude))
+        return RoutePosition(coordinate: c, bearing: Geo.bearing(a, b))
+    }
+
+    /// Points for direction chevrons, about every `everyM` metres. Skips spots where the route
+    /// turns more than `maxTurnDeg` within 30 m either side, so chevrons never sit on a corner.
+    public func directionMarks(everyM spacing: Double, maxTurnDeg: Double = 45) -> [RoutePosition] {
+        guard spacing > 0, totalLengthM > spacing else { return [] }
+        var marks: [RoutePosition] = []
+        var d = spacing / 2
+        while d < totalLengthM - 30 {
+            if let before = position(atM: d - 30)?.coordinate,
+               let at = position(atM: d)?.coordinate,
+               let after = position(atM: d + 30)?.coordinate,
+               Geo.turn(from: Geo.bearing(before, at), to: Geo.bearing(at, after)) <= maxTurnDeg {
+                marks.append(RoutePosition(coordinate: at, bearing: Geo.bearing(before, after)))
+            }
+            d += spacing
+        }
+        return marks
+    }
+}
+
+/// A latitude/longitude bounding box, for cheap "could these overlap?" checks before exact ones.
+public struct GeoBox: Sendable, Hashable {
+    public var minLat: Double, maxLat: Double, minLon: Double, maxLon: Double
+
+    public init?(_ coords: [Coordinate]) {
+        guard let first = coords.first else { return nil }
+        minLat = first.latitude; maxLat = first.latitude
+        minLon = first.longitude; maxLon = first.longitude
+        for c in coords.dropFirst() {
+            minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+            minLon = min(minLon, c.longitude); maxLon = max(maxLon, c.longitude)
+        }
+    }
+
+    /// Grown by `m` metres on every side.
+    public func padded(byM m: Double) -> GeoBox {
+        let dLat = m / 111_320
+        let dLon = m / (111_320 * max(cos((minLat + maxLat) / 2 * .pi / 180), 0.01))
+        var box = self
+        box.minLat -= dLat; box.maxLat += dLat
+        box.minLon -= dLon; box.maxLon += dLon
+        return box
+    }
+
+    public func intersects(_ other: GeoBox) -> Bool {
+        minLat <= other.maxLat && other.minLat <= maxLat && minLon <= other.maxLon && other.minLon <= maxLon
+    }
+}

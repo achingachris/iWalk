@@ -5,8 +5,7 @@ struct SyncDebugView: View {
     @Environment(PhoneSync.self) private var sync
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 Section("Watch") {
                     LabeledContent("Activation", value: sync.activationState.label)
                     LabeledContent("Paired", value: sync.isPaired ? "Yes" : "No")
@@ -30,10 +29,9 @@ struct SyncDebugView: View {
                     if let url = AppConfig.baseURL { LabeledContent("URL", value: url.host() ?? url.absoluteString) }
                 }
             }
-            .navigationTitle("Sync")
-            .refreshable { sync.refresh() }
-            .onAppear { sync.refresh() }
-        }
+        .navigationTitle("Apple Watch")
+        .refreshable { sync.refresh() }
+        .onAppear { sync.refresh() }
     }
 }
 

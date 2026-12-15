@@ -24,11 +24,21 @@ private struct PhoneTrackingView: View {
     @Environment(NetworkMonitor.self) private var network
     @State private var plainBackground = false
     @State private var confirmingStop = false
+    @AppStorage(MapLook.storageKey) private var mapLook: MapLook = .standard
+
+    private var showsMap: Bool { !plainBackground && network.isOnline }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                if plainBackground || !network.isOnline {
+                if !showsMap, !plainBackground,
+                   let saved = OfflineMaps.shared.map(covering: (tracking.route?.coords ?? [])
+                       + (tracking.currentLocation.map { [$0] } ?? [])) {
+                    OfflineMapView(entry: saved.entry, image: saved.image, route: tracking.route?.coords ?? [],
+                                   routeColor: RouteStyle.original,
+                                   track: tracking.track.points.map(\.coordinate),
+                                   current: tracking.currentLocation)
+                } else if !showsMap {
                     RouteShapeView(planned: tracking.route?.coords ?? [],
                                    track: tracking.track.points.map(\.coordinate),
                                    current: tracking.currentLocation)
@@ -37,12 +47,13 @@ private struct PhoneTrackingView: View {
                     Map(initialPosition: .userLocation(followsHeading: false, fallback: .automatic)) {
                         UserAnnotation()
                         if let route = tracking.route {
-                            MapPolyline(coordinates: route.coords.map(\.clCoordinate))
-                                .stroke(.gray.opacity(0.7), lineWidth: 6)
+                            RouteLine(coords: route.coords.map(\.clCoordinate), color: RouteStyle.original,
+                                      width: RouteStyle.lineWidth + 1, opacity: 0.8)
                         }
-                        MapPolyline(coordinates: tracking.track.points.map(\.coordinate.clCoordinate))
-                            .stroke(.orange, lineWidth: 5)
+                        RouteLine(coords: tracking.track.points.map(\.coordinate.clCoordinate),
+                                  color: RouteStyle.walked)
                     }
+                    .mapStyle(mapLook.style)
                 }
                 if tracking.isOffRoute {
                     Banner(text: "Off route. More than 30 m from the planned path.",
@@ -50,13 +61,19 @@ private struct PhoneTrackingView: View {
                         .foregroundStyle(.red)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                LiveCaptureBar(location: tracking.currentLocation).padding()
+            }
             // Bottom corner, so it never covers the off-route banner at the top.
             .overlay(alignment: .bottomTrailing) {
-                Button(plainBackground ? "Map" : "Plain", systemImage: plainBackground ? "map" : "scribble") {
-                    plainBackground.toggle()
+                HStack {
+                    if showsMap { MapLookMenu() }
+                    Button(plainBackground ? "Map" : "Plain", systemImage: plainBackground ? "map" : "scribble") {
+                        plainBackground.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .background(.regularMaterial, in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .background(.regularMaterial, in: Capsule())
                 .padding()
             }
 
@@ -116,6 +133,7 @@ private struct MirroredView: View {
                 .font(.subheadline)
                 .foregroundStyle(mirror.isConnected ? Color.secondary : Color.orange)
             Text(mirror.latest?.routeName ?? mirror.activity.title).font(.title2.bold())
+            LiveCaptureBar(location: current)
             if mirror.latest?.offRoute == true {
                 Banner(text: "Off route", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
@@ -134,7 +152,15 @@ private struct MirroredView: View {
                 }
             }
             if let routeId = mirror.latest?.routeId, let route = routes.first(where: { $0.id == routeId }) {
-                RouteShapeView(planned: route.coords, current: current)
+                Group {
+                    if let saved = OfflineMaps.shared.map(covering: route.coords + (current.map { [$0] } ?? [])) {
+                        OfflineMapView(entry: saved.entry, image: saved.image, route: route.coords,
+                                       routeColor: RouteStyle.original, current: current)
+                    } else {
+                        RouteShapeView(planned: route.coords, current: current)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                     .frame(height: 220)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
             }

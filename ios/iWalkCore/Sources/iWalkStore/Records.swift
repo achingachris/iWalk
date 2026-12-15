@@ -84,6 +84,11 @@ public final class SessionRecord {
     public var routeReviewRaw: String? = nil
     /// The walked path snapped to OSM paths, offered as a replacement for the saved route.
     @Attribute(.externalStorage) public var routeProposalData: Data? = nil
+    /// The walk's own name, for walks imported from Apple Health (which have none).
+    /// iWalk's own walks are named after their route.
+    public var name: String? = nil
+    /// Marked with the heart in History.
+    public var isFavorite: Bool = false
 
     public init(_ dto: SessionDTO) {
         id = dto.id
@@ -118,6 +123,48 @@ public final class SessionRecord {
     }
 }
 
+/// A photo, video, voice note or text note added to a walk, during it or afterwards. Photo, video
+/// and audio files live in the app's Media folder (`fileName`).
+@Model
+public final class WalkMedia {
+    public enum Kind: String, Sendable { case photo, video, audio, note }
+
+    @Attribute(.unique) public var id: UUID
+    /// The walk it belongs to; nil while it was captured during a walk that isn't saved yet.
+    public var sessionId: UUID?
+    public var kindRaw: String
+    public var fileName: String?
+    public var text: String?
+    public var capturedAt: Date
+    public var latitude: Double?
+    public var longitude: Double?
+    public var durationS: Double?
+    /// The Photos library item it came from, so it isn't suggested again.
+    public var sourceID: String?
+
+    public init(id: UUID = UUID(), sessionId: UUID?, kind: Kind, fileName: String? = nil, text: String? = nil,
+                capturedAt: Date = .now, coordinate: Coordinate? = nil, durationS: Double? = nil,
+                sourceID: String? = nil) {
+        self.sourceID = sourceID
+        self.id = id
+        self.sessionId = sessionId
+        kindRaw = kind.rawValue
+        self.fileName = fileName
+        self.text = text
+        self.capturedAt = capturedAt
+        latitude = coordinate?.latitude
+        longitude = coordinate?.longitude
+        self.durationS = durationS
+    }
+
+    public var kind: Kind { Kind(rawValue: kindRaw) ?? .note }
+
+    public var coordinate: Coordinate? {
+        get { latitude.flatMap { lat in longitude.map { Coordinate(latitude: lat, longitude: $0) } } }
+        set { latitude = newValue?.latitude; longitude = newValue?.longitude }
+    }
+}
+
 /// Whether a finished walk matched its saved route.
 public enum RouteReview: String, Sendable {
     /// Walked the route (or close enough).
@@ -133,7 +180,7 @@ public enum RouteReview: String, Sendable {
 }
 
 public enum iWalkSchema {
-    public static let models: [any PersistentModel.Type] = [RouteRecord.self, SessionRecord.self]
+    public static let models: [any PersistentModel.Type] = [RouteRecord.self, SessionRecord.self, WalkMedia.self]
 
     @MainActor
     public static func makeContainer() -> ModelContainer {
@@ -147,12 +194,30 @@ public enum iWalkSchema {
 
 extension ModelContext {
     /// Insert or ignore by `id`, so a session delivered twice over WatchConnectivity is stored once.
+    /// A copy of the same workout imported earlier from Apple Health is replaced by this session.
     @discardableResult
     public func upsertSession(_ dto: SessionDTO) throws -> Bool {
         let id = dto.id
         let existing = try fetchCount(FetchDescriptor<SessionRecord>(predicate: #Predicate { $0.id == id }))
         guard existing == 0 else { return false }
-        insert(SessionRecord(dto))
+        var favorite = false
+        if let workout = dto.healthKitUUID, dto.source != .health {
+            let health = SessionSource.health.rawValue
+            for imported in try fetch(FetchDescriptor<SessionRecord>(predicate: #Predicate {
+                $0.healthKitUUID == workout && $0.sourceRaw == health
+            })) {
+                // Keep the photos and notes added to the Health copy, and its favourite.
+                let oldId = imported.id
+                for media in try fetch(FetchDescriptor<WalkMedia>(predicate: #Predicate { $0.sessionId == oldId })) {
+                    media.sessionId = id
+                }
+                favorite = favorite || imported.isFavorite
+                delete(imported)
+            }
+        }
+        let record = SessionRecord(dto)
+        record.isFavorite = favorite
+        insert(record)
         try save()
         return true
     }

@@ -14,18 +14,23 @@ struct RoutesView: View {
     @State private var startMessage: String?
 
     var body: some View {
-        NavigationStack {
+        @Bindable var services = services
+        NavigationStack(path: $services.routesPath) {
             List {
                 if let startMessage {
                     Text(startMessage).font(.footnote).foregroundStyle(.orange)
                 }
+                let colors = RouteColors.assign(routes)
                 ForEach(routes) { route in
-                    NavigationLink(value: route.id) {
-                        RouteRow(route: route)
+                    // The hidden link keeps the card full width (no disclosure chevron).
+                    ZStack {
+                        NavigationLink(value: route.id) { EmptyView() }.opacity(0)
+                        RouteCard(route: route, colorIndex: colors[route.id] ?? 0)
                     }
                 }
                 .onDelete(perform: delete)
             }
+            .listRowSpacing(14)
             .overlay {
                 if routes.isEmpty {
                     ContentUnavailableView("No saved routes", systemImage: "map",
@@ -90,27 +95,42 @@ struct RoutesView: View {
     }
 }
 
-private struct RouteRow: View {
+/// A saved route as a card: map thumbnail first, then name, shape and stats.
+private struct RouteCard: View {
     let route: RouteRecord
+    let colorIndex: Int
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: route.activity.systemImage)
-                .font(.title2)
-                .frame(width: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(route.name).font(.headline)
-                Text([Format.distance(km: route.distanceKm), Format.minutes(route.durationMin),
-                      route.elevGainM.map { "↑ \(Int($0.rounded())) m" }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        let coords = route.coords
+        let color = RouteStyle.color(colorIndex)
+        VStack(alignment: .leading, spacing: 10) {
+            RouteThumbnail(id: route.id, updatedAt: route.updatedAt, coords: coords, colorIndex: colorIndex)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 8) {
+                Image(systemName: route.activity.systemImage)
+                    .foregroundStyle(color)
+                    .frame(width: 22)
+                Text(route.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                RouteShapeBadge(kind: RouteShapeKind.classify(coords), color: color)
             }
+            Text([Format.distance(km: route.distanceKm), Format.minutes(route.durationMin),
+                  route.elevGainM.map { "↑ \(Int($0.rounded())) m" }].compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct RouteDetailView: View {
     let route: RouteRecord
+    /// All routes, to give this one the same colour it has on the map and in the list.
+    @Query private var allRoutes: [RouteRecord]
     @Environment(\.modelContext) private var context
     @Environment(PhoneSync.self) private var sync
     @Environment(AppServices.self) private var services
@@ -121,6 +141,8 @@ struct RouteDetailView: View {
     @State private var newName = ""
     @State private var gpxURL: URL?
     @State private var watchStart: WatchStartState = .idle
+    /// Where the elevation chart is being scrubbed, in km. Marks the same spot on the map.
+    @State private var selectedKm: Double?
 
     enum WatchStartState: Equatable { case idle, starting, failed(String) }
 
@@ -141,52 +163,37 @@ struct RouteDetailView: View {
 
     var body: some View {
         let dto = route.dto
+        let color = RouteStyle.color(RouteColors.index(of: route.id, in: allRoutes))
         List {
+            // Map, stats and elevation share one card, so the map stays in view while the chart
+            // is scrubbed.
             Section {
-                RouteShapeView(planned: dto.coords)
-                    .frame(height: 220)
+                RouteMap(route: dto.coords, routeColor: color, highlightM: selectedKm.map { $0 * 1000 })
+                    .frame(height: 280)
                     .listRowInsets(EdgeInsets())
-                HStack {
-                    Stat(title: "Distance", value: Format.distance(km: dto.distanceKm))
-                    Stat(title: "Time", value: Format.minutes(dto.durationMin))
-                    Stat(title: "Climb", value: dto.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—")
-                }
-                if let elevation = dto.elevProfile, let interval = dto.elevationIntervalM {
-                    ElevationChart(elevation: elevation, intervalM: interval)
-                        .frame(height: 120)
-                }
-            }
-
-            Section {
-                if sync.canStartOnWatch {
-                    Button {
-                        Task { await startOnWatch(dto) }
-                    } label: {
-                        HStack {
-                            Label("Start on Apple Watch", systemImage: "applewatch")
-                            Spacer()
-                            if watchStart == .starting { ProgressView() }
-                        }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Label(dto.activity.title, systemImage: dto.activity.systemImage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(color)
+                        RouteShapeBadge(kind: RouteShapeKind.classify(dto.coords), color: color)
                     }
-                    .disabled(busy)
+                    HStack {
+                        Stat(title: "Distance", value: Format.distance(km: dto.distanceKm))
+                        Stat(title: "Time", value: Format.minutes(dto.durationMin))
+                        Stat(title: "Climb", value: dto.elevGainM.map { "\(Int($0.rounded())) m" } ?? "—")
+                    }
+                    if let elevation = dto.elevProfile, let interval = dto.elevationIntervalM {
+                        ElevationChart(elevation: elevation, intervalM: interval, selectedKm: $selectedKm, color: color)
+                            .frame(height: 120)
+                            .padding(.top, 4)
+                    }
                 }
-                Button("Start on iPhone", systemImage: "iphone") {
-                    watchStart = .idle
-                    tracking.start(route: dto, activity: dto.activity)
-                }
-                .disabled(busy)
-                if case .failed(let message) = watchStart {
-                    Text(message).font(.footnote).foregroundStyle(.orange)
-                }
-                if mirror.isActive {
-                    Text("A Watch workout is running. The Watch records; the phone shows it.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.vertical, 2)
             } footer: {
-                Text(sync.canStartOnWatch
-                     ? "Both save a \(dto.activity.title.lowercased()) workout with its route to Health and Fitness. Wearing your Watch? Start there: it records heart rate and the phone shows it live."
-                     : "Saves a \(dto.activity.title.lowercased()) workout with its route to Health and Fitness.")
+                if dto.elevProfile != nil {
+                    Text("Drag along the elevation chart to see each spot on the map.")
+                }
             }
 
             Section {
@@ -203,7 +210,14 @@ struct RouteDetailView: View {
                         Label("Export GPX", systemImage: "square.and.arrow.up")
                     }
                 }
+            } footer: {
+                Text(sync.canStartOnWatch
+                     ? "Both start buttons save a \(dto.activity.title.lowercased()) workout with its route to Health and Fitness. Wearing your Watch? Start there: it records heart rate and the phone shows it live."
+                     : "Starting saves a \(dto.activity.title.lowercased()) workout with its route to Health and Fitness.")
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            startBar(dto).tint(color)
         }
         .navigationTitle(route.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -219,6 +233,56 @@ struct RouteDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    /// The main actions, always in reach at the bottom of the screen.
+    private func startBar(_ dto: RouteDTO) -> some View {
+        VStack(spacing: 8) {
+            if case .failed(let message) = watchStart {
+                Text(message).font(.footnote).foregroundStyle(.orange)
+            }
+            if mirror.isActive {
+                Text("A Watch workout is running. The Watch records; the phone shows it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                if sync.canStartOnWatch {
+                    Button {
+                        Task { await startOnWatch(dto) }
+                    } label: {
+                        Label(watchStart == .starting ? "Starting…" : "Start on Watch", systemImage: "applewatch")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button {
+                        startOnPhone(dto)
+                    } label: {
+                        Label("Start on iPhone", systemImage: "iphone")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        startOnPhone(dto)
+                    } label: {
+                        Label("Start \(dto.activity.title.lowercased())", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .controlSize(.large)
+            .disabled(busy)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func startOnPhone(_ dto: RouteDTO) {
+        watchStart = .idle
+        tracking.start(route: dto, activity: dto.activity)
     }
 
     private func writeGPX(_ dto: RouteDTO) -> URL? {

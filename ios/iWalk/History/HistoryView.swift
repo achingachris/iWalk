@@ -8,46 +8,103 @@ import iWalkStore
 struct HistoryView: View {
     @Query(sort: \SessionRecord.start, order: .reverse) private var sessions: [SessionRecord]
     @Environment(AppServices.self) private var services
+    @Environment(RouteReviewer.self) private var reviewer
     @State private var healthWorkouts: [HKWorkout] = []
+    @AppStorage("historyFavoritesOnly") private var favoritesOnly = false
+    @State private var savingID: UUID?
+    @State private var message: String?
+    @State private var sharing: SessionRecord?
 
     private var otherWorkouts: [HKWorkout] {
         let known = Set(sessions.compactMap(\.healthKitUUID))
         return healthWorkouts.filter { !known.contains($0.uuid) }
     }
 
+    private var shown: [SessionRecord] {
+        favoritesOnly ? sessions.filter(\.isFavorite) : sessions
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                Section("iWalk") {
-                    if sessions.isEmpty {
-                        Text("No recorded sessions yet.").foregroundStyle(.secondary)
+                Section {
+                    if shown.isEmpty {
+                        Text(favoritesOnly ? "No favourites yet. Tap the heart on a walk to add it here." : "No recorded sessions yet.")
+                            .foregroundStyle(.secondary)
                     }
-                    ForEach(sessions) { s in
+                    ForEach(shown) { s in
                         NavigationLink {
                             SessionDetailView(session: s)
                         } label: {
-                            SessionRow(icon: s.activity.systemImage, title: s.routeName ?? s.activity.title,
-                                       date: s.start, distanceKm: s.distanceKm,
-                                       duration: s.end.timeIntervalSince(s.start),
-                                       badge: s.source == .watch ? "applewatch" : "iphone",
-                                       note: s.routeReview == .pending ? "Different path from the route. Review" : nil)
+                            SessionRow(session: s, isSaving: savingID == s.id)
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button(s.isFavorite ? "Unfavourite" : "Favourite",
+                                   systemImage: s.isFavorite ? "heart.slash" : "heart") { s.isFavorite.toggle() }
+                                .tint(.pink)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            if s.routeReview != .created, s.hasMap {
+                                Button("Save as route", systemImage: "plus.square.on.square") { save(s) }
+                                    .tint(RouteStyle.saved)
+                            }
+                        }
+                        .contextMenu {
+                            Button(s.isFavorite ? "Remove from favourites" : "Add to favourites",
+                                   systemImage: s.isFavorite ? "heart.slash" : "heart") { s.isFavorite.toggle() }
+                            if s.routeReview != .created, s.hasMap {
+                                Button("Save as route", systemImage: "plus.square.on.square") { save(s) }
+                            }
+                            Button("Share", systemImage: "square.and.arrow.up") { sharing = s }
                         }
                     }
+                } header: {
+                    Text(favoritesOnly ? "Favourites" : "Walks")
                 }
-                Section("Other Health workouts") {
-                    ForEach(otherWorkouts, id: \.uuid) { w in
-                        SessionRow(icon: ActivityKind(workoutActivityType: w.workoutActivityType).systemImage,
-                                   title: w.workoutActivityType == .hiking ? "Hike" : w.workoutActivityType == .running ? "Run" : "Walk",
-                                   date: w.startDate,
-                                   distanceKm: (w.statistics(for: HKQuantityType(.distanceWalkingRunning))?
-                                       .sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo))) ?? 0,
-                                   duration: w.duration, badge: "heart")
+                if !favoritesOnly, !otherWorkouts.isEmpty {
+                    Section {
+                        ForEach(otherWorkouts, id: \.uuid) { w in
+                            HealthOnlyRow(workout: w)
+                        }
+                    } header: {
+                        Text("In Health, not synced yet")
+                    } footer: {
+                        Text("Sync from Health in Settings brings these into iWalk. Ones without a GPS route come in without a map.")
                     }
                 }
             }
             .navigationTitle("History")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Picker("Show", selection: $favoritesOnly) {
+                        Label("All walks", systemImage: "list.bullet").tag(false)
+                        Label("Favourites", systemImage: "heart.fill").tag(true)
+                    }
+                    .pickerStyle(.menu)
+                }
+            }
             .refreshable { await loadWorkouts() }
             .task { await loadWorkouts() }
+            .alert("Save as route", isPresented: .constant(message != nil)) {
+                Button("OK") { message = nil }
+            } message: {
+                Text(message ?? "")
+            }
+            .sheet(item: $sharing) { ShareWalkSheet(session: $0) }
+        }
+    }
+
+    private func save(_ session: SessionRecord) {
+        guard savingID == nil else { return }
+        savingID = session.id
+        Task {
+            do {
+                let route = try await reviewer.saveAsRoute(session)
+                message = "Saved as “\(route.name)”. You'll find it in Routes."
+            } catch {
+                message = error.localizedDescription
+            }
+            savingID = nil
         }
     }
 
@@ -67,38 +124,173 @@ struct HistoryView: View {
     }
 }
 
-private struct SessionRow: View {
-    let icon: String
-    let title: String
-    let date: Date
-    let distanceKm: Double
-    let duration: TimeInterval
-    let badge: String
-    var note: String? = nil
+extension SessionSource {
+    var title: String {
+        switch self {
+        case .phone: "iPhone"
+        case .watch: "Apple Watch"
+        case .health: "Health"
+        }
+    }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.title2).frame(width: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text("\(date.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: distanceKm)) · \(Format.duration(duration))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let note {
-                    Label(note, systemImage: "arrow.triangle.branch")
-                        .font(.caption.bold())
-                        .foregroundStyle(.orange)
-                }
-            }
-            Spacer()
-            Image(systemName: badge).foregroundStyle(.secondary)
+    var systemImage: String {
+        switch self {
+        case .phone: "iphone"
+        case .watch: "applewatch"
+        case .health: "heart.text.square"
         }
     }
 }
 
-private struct SessionDetailView: View {
-    let session: SessionRecord
+extension SessionRecord {
+    /// The walk's own name, or the route it followed, or its activity.
+    var title: String { name ?? routeName ?? activity.title }
+}
+
+private struct SessionRow: View {
+    @Bindable var session: SessionRecord
+    var isSaving = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: session.activity.systemImage).font(.title2).frame(width: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(session.title).font(.headline)
+                Text("\(session.start.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: session.distanceKm)) · \(Format.duration(session.end.timeIntervalSince(session.start)))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Label(session.source.title, systemImage: session.source.systemImage)
+                    if !session.hasMap {
+                        Label("No map", systemImage: "map")
+                    }
+                    if session.name != nil, let route = session.routeName, route != session.title {
+                        Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .lineLimit(1)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .labelStyle(CompactLabel())
+                if isSaving {
+                    Label("Saving as a route…", systemImage: "hourglass")
+                        .font(.caption.bold())
+                        .foregroundStyle(RouteStyle.saved)
+                } else if session.routeReview == .pending {
+                    Label("Different path from the route. Review", systemImage: "arrow.triangle.branch")
+                        .font(.caption.bold())
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer(minLength: 4)
+            FavoriteButton(isFavorite: $session.isFavorite)
+        }
+    }
+}
+
+/// A Label with a tight icon gap (List's default reserves a wide icon column).
+struct CompactLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+/// The heart: favourites a walk. Its own tap target, separate from the row's link.
+struct FavoriteButton: View {
+    @Binding var isFavorite: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(duration: 0.3)) { isFavorite.toggle() }
+        } label: {
+            Image(systemName: isFavorite ? "heart.fill" : "heart")
+                .font(.title3)
+                .foregroundStyle(isFavorite ? Color.pink : Color.secondary)
+                .symbolEffect(.bounce, value: isFavorite)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.impact(weight: .light), trigger: isFavorite)
+        .accessibilityLabel(isFavorite ? "Remove from favourites" : "Add to favourites")
+    }
+}
+
+/// In place of the map, on a walk with no GPS route.
+private struct NoMapNote: View {
+    let source: SessionSource
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("No map for this walk").font(.subheadline.weight(.semibold))
+                Text(source == .health
+                     ? "It's in Health without a GPS route, for example a walk with location off or on a treadmill."
+                     : "No location was recorded during it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "map").foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+extension SessionRecord {
+    /// Has a GPS track. Checked on the stored bytes, so History rows don't decode every track
+    /// (a walk without one stores an empty list, "[]").
+    var hasMap: Bool { trackData.count > 2 }
+}
+
+private struct HealthOnlyRow: View {
+    let workout: HKWorkout
+
+    var body: some View {
+        let activity = ActivityKind(workoutActivityType: workout.workoutActivityType)
+        let km = workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
+            .sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo)) ?? 0
+        HStack(spacing: 12) {
+            Image(systemName: activity.systemImage).font(.title2).frame(width: 36)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activity.title).font(.headline)
+                Text("\(workout.startDate.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: km)) · \(Format.duration(workout.duration))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct SessionDetailView: View {
+    @Bindable var session: SessionRecord
     @State private var snapped: [Coordinate]?
+    @State private var savingRoute = false
+    @State private var saveError: String?
+    @State private var sharing = false
+    @Query private var media: [WalkMedia]
+    @State private var thumbnails: [UUID: UIImage] = [:]
+    @State private var moments = MomentsController()
+
+    init(session: SessionRecord) {
+        self.session = session
+        let id = session.id
+        _media = Query(filter: #Predicate<WalkMedia> { $0.sessionId == id }, sort: \.capturedAt)
+    }
+
+    private var pins: [MomentPin] {
+        media.compactMap { item in
+            item.coordinate.map {
+                MomentPin(id: item.id, coordinate: $0,
+                          systemImage: item.kind == .audio ? "mic.fill" : item.kind == .note ? "note.text" : "photo",
+                          thumbnail: thumbnails[item.id])
+            }
+        }
+    }
     @State private var snapping = false
     @State private var snapError: String?
     @Environment(NetworkMonitor.self) private var network
@@ -123,9 +315,20 @@ private struct SessionDetailView: View {
         let planned = routes.first { $0.id == session.routeId }?.coords ?? []
         List {
             Section {
-                RouteShapeView(planned: snapped ?? planned, track: track)
-                    .frame(height: 260)
-                    .listRowInsets(EdgeInsets())
+                if track.count < 2 && planned.isEmpty {
+                    NoMapNote(source: session.source)
+                } else {
+                    RouteMap(route: snapped ?? planned, routeColor: RouteStyle.original, track: track,
+                             moments: pins, onMoment: { id in moments.viewing = media.first { $0.id == id } })
+                        .frame(height: 300)
+                        .listRowInsets(EdgeInsets())
+                    HStack(spacing: 16) {
+                        if !(snapped ?? planned).isEmpty {
+                            LegendChip(color: RouteStyle.original, title: snapped == nil ? "Saved route" : "Matched to paths")
+                        }
+                        if track.count >= 2 { LegendChip(color: RouteStyle.walked, title: "You walked") }
+                    }
+                }
                 HStack {
                     Stat(title: "Distance", value: Format.distance(km: session.distanceKm))
                     Stat(title: "Time", value: Format.duration(session.end.timeIntervalSince(session.start)))
@@ -133,8 +336,10 @@ private struct SessionDetailView: View {
                     Stat(title: "Calories", value: session.activeEnergyKcal.map { "\(Int($0.rounded()))" } ?? "—")
                 }
             }
+            MomentsSection(session: session, media: media, thumbnails: thumbnails, moments: moments)
             RouteReviewSection(session: session, original: planned, track: track)
-            if session.routeId == nil, let valhalla = AppConfig.makeValhalla() {
+            saveAsRouteSection
+            if session.routeId == nil, track.count >= 2, let valhalla = AppConfig.makeValhalla() {
                 Section {
                     Button(snapping ? "Snapping…" : "Snap track to paths", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
                         snapping = true
@@ -153,9 +358,67 @@ private struct SessionDetailView: View {
                 }
             }
         }
-        .navigationTitle(session.routeName ?? session.activity.title)
+        .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                FavoriteButton(isFavorite: $session.isFavorite)
+                Button("Share", systemImage: "square.and.arrow.up") { sharing = true }
+            }
+        }
+        .sheet(isPresented: $sharing) { ShareWalkSheet(session: session) }
+        .momentsPresentations(moments, session: session, media: media)
+        .task(id: media.map(\.id)) {
+            for item in media where thumbnails[item.id] == nil {
+                if let image = await MediaStore.thumbnail(for: item) { thumbnails[item.id] = image }
+            }
+        }
         .task { await fillVitalsFromHealth() }
+    }
+
+    /// Any walk can become a route, unless it already is one or is being made into one
+    /// automatically (an iWalk walk recorded without a route, waiting to go online).
+    @ViewBuilder private var saveAsRouteSection: some View {
+        let automatic = session.source != .health && session.routeId == nil && session.routeReview == nil
+        if session.routeReview != .created, !automatic,
+           Geo.length(of: session.trackPoints.map(\.coordinate)) >= RouteReviewer.minimumNewRouteM {
+            Section {
+                Button {
+                    savingRoute = true
+                    Task {
+                        do {
+                            _ = try await reviewer.saveAsRoute(session)
+                            saveError = nil
+                        } catch {
+                            saveError = error.localizedDescription
+                        }
+                        savingRoute = false
+                    }
+                } label: {
+                    HStack {
+                        Label(savingRoute ? "Saving…" : "Save as route", systemImage: "plus.square.on.square")
+                        if savingRoute { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(savingRoute)
+            } footer: {
+                if let saveError {
+                    Text(saveError).foregroundStyle(.red)
+                } else {
+                    Text("Makes a route from this walk, named “\(session.name ?? session.routeName.map { "\($0) (walked)" } ?? "after the date")”, matched to paths when online. Outside the routing server's area the recorded track is used as it is.")
+                }
+            }
+        } else if session.routeReview == .created, let id = session.routeId {
+            Section {
+                Button {
+                    services.routesPath = [id]
+                    services.selectedTab = .routes
+                } label: {
+                    Label("Saved as a route: “\(session.routeName ?? "")”", systemImage: "checkmark.circle")
+                        .foregroundStyle(.green)
+                }
+            }
+        }
     }
 }
 
@@ -170,7 +433,8 @@ private struct RouteReviewSection: View {
     @State private var confirmingUpdate = false
 
     var body: some View {
-        if session.routeId == nil, session.routeReview == nil, Geo.length(of: track) >= RouteReviewer.minimumNewRouteM {
+        if session.source != .health, session.routeId == nil, session.routeReview == nil,
+           Geo.length(of: track) >= RouteReviewer.minimumNewRouteM {
             Section {
                 Label(network.isOnline ? "Saving this walk as a route…" : "This walk will be saved as a route, matched to the map, when you're online.",
                       systemImage: "map")
@@ -180,7 +444,7 @@ private struct RouteReviewSection: View {
         } else if session.routeId != nil {
             switch session.routeReview {
             case .created:
-                Section { Label("Saved as a route: “\(session.routeName ?? "")”", systemImage: "checkmark.circle").foregroundStyle(.green) }
+                EmptyView()
             case .pending:
                 if let proposal = session.routeProposal { pendingSection(proposal) }
             case .applied:
@@ -205,9 +469,13 @@ private struct RouteReviewSection: View {
 
     private func pendingSection(_ proposal: RouteDTO) -> some View {
         Section {
-            RouteShapeView(planned: original, track: proposal.coords)
-                .frame(height: 220)
+            RouteMap(route: original, routeColor: RouteStyle.original, track: proposal.coords)
+                .frame(height: 260)
                 .listRowInsets(EdgeInsets())
+            HStack(spacing: 16) {
+                LegendChip(color: RouteStyle.original, title: "Saved route")
+                LegendChip(color: RouteStyle.walked, title: "Path you walked")
+            }
             HStack {
                 Stat(title: "Saved route", value: Format.distance(km: Geo.length(of: original) / 1000))
                 Stat(title: "Walked path", value: Format.distance(km: proposal.distanceKm))
@@ -219,7 +487,7 @@ private struct RouteReviewSection: View {
         } header: {
             Text("You took a different path")
         } footer: {
-            Text("Grey is the saved route, orange is the path you walked, matched to OpenStreetMap paths. Updating replaces the saved route on your iPhone and Watch.")
+            Text("The walked path is matched to OpenStreetMap paths. Updating replaces the saved route on your iPhone and Watch.")
         }
         .confirmationDialog("Replace “\(proposal.name)” with the path you walked?", isPresented: $confirmingUpdate, titleVisibility: .visible) {
             Button("Update route") { reviewer.decide(.updateRoute, for: session) }
