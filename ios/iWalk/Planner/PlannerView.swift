@@ -25,7 +25,9 @@ struct PlannerView: View {
     /// The planner panel, or (minimized) a small pill beside the tab button.
     @State private var panelExpanded = false
     @State private var panelHeight: CGFloat = 0
-    @State private var pillHeight: CGFloat = 0
+    /// Measured (with its 8 pt bottom margin); starts at the pill's minimum so the map doesn't
+    /// shift once it's measured.
+    @State private var pillHeight: CGFloat = 64
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct SavedLine {
@@ -106,6 +108,10 @@ struct PlannerView: View {
                 }
             }
             .mapStyle(mapLook.style)
+            // Room below for the minimized pill, so MapKit keeps the Maps logo and Legal link
+            // (which must stay visible) above it. Constant while the panel opens and closes:
+            // changing the map's safe area makes MapKit slide and redraw the map (a white flash).
+            .safeAreaPadding(.bottom, pillHeight + 12)
             .mapControls {
                 MapUserLocationButton()
                 MapPitchToggle()
