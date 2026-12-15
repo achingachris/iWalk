@@ -29,6 +29,7 @@ targets:
   iWalk:
     type: application
     platform: iOS
+    # Each target folder's PrivacyInfo.xcprivacy is picked up from its sources and copied as a resource.
     sources:
       - path: iWalk
     settings:
@@ -45,13 +46,13 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocationWhenInUseUsageDescription: iWalk uses your location to follow your route and record your walk, hike or run, even with no internet.
-        NSHealthShareUsageDescription: iWalk reads your workouts and heart rate to show your history.
-        NSHealthUpdateUsageDescription: iWalk saves your walks, hikes and runs, with their route, to Health.
-        NSCameraUsageDescription: iWalk uses the camera to add photos and videos to your walks.
-        NSMicrophoneUsageDescription: iWalk uses the microphone to record voice notes on your walks.
-        NSPhotoLibraryUsageDescription: iWalk finds the photos you took during a walk, so you can add them to it.
-        NSRemindersFullAccessUsageDescription: iWalk adds a reminder for the walks you plan, with the route and its forecast.
+        NSLocationWhenInUseUsageDescription: iWalk uses your location to show where you are on the map, follow your route and record your walk, hike or run, even with no internet.
+        NSHealthShareUsageDescription: iWalk reads your workouts, their routes, distance, energy and heart rate to show them in your history and stats.
+        NSHealthUpdateUsageDescription: iWalk saves your walks, hikes and runs to Health, with their route, distance and energy burned.
+        NSCameraUsageDescription: iWalk uses the camera to take photos and videos for your walks.
+        NSMicrophoneUsageDescription: iWalk uses the microphone to record voice notes, and the sound in videos you take, on your walks.
+        NSPhotoLibraryUsageDescription: iWalk finds the photos and videos you took during a walk, so you can add them to it. It doesn't change or upload your library.
+        NSRemindersFullAccessUsageDescription: iWalk adds a reminder for the walks you plan, with the route and its forecast. It doesn't read your other reminders.
         NSCalendarsWriteOnlyAccessUsageDescription: iWalk adds the walks you plan to your calendar, with the route and its forecast.
         UIBackgroundModes: [location, workout-processing]
         NSSupportsLiveActivities: true
