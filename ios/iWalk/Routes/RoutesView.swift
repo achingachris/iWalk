@@ -196,6 +196,18 @@ struct RouteDetailView: View {
                 }
             }
 
+            if let start = dto.coords.first {
+                Section {
+                    ForecastButton(target: ForecastTarget(name: route.name, activity: dto.activity, start: start,
+                                                          distanceKm: dto.distanceKm, durationMin: dto.durationMin,
+                                                          routeId: route.id))
+                } header: {
+                    Text("Weather")
+                } footer: {
+                    Text("See the forecast, find the best time, and schedule it with a countdown, or add it to Calendar or Reminders.")
+                }
+            }
+
             Section {
                 Button("Edit in planner", systemImage: "pencil") {
                     services.planner.load(dto)

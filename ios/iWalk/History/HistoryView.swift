@@ -164,6 +164,7 @@ private struct SessionRow: View {
                     if !session.hasMap {
                         Label("No map", systemImage: "map")
                     }
+                    WalkWeatherBadge(session: session)
                     if session.name != nil, let route = session.routeName, route != session.title {
                         Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                             .lineLimit(1)
@@ -335,6 +336,7 @@ struct SessionDetailView: View {
                     Stat(title: "Avg HR", value: session.avgHR.map { "\(Int($0))" } ?? "—")
                     Stat(title: "Calories", value: session.activeEnergyKcal.map { "\(Int($0.rounded()))" } ?? "—")
                 }
+                WalkWeatherRow(session: session)
             }
             MomentsSection(session: session, media: media, thumbnails: thumbnails, moments: moments)
             RouteReviewSection(session: session, original: planned, track: track)

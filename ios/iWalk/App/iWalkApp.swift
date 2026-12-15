@@ -57,7 +57,7 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// Long-lived app services, shared through the environment.
 @Observable
 final class AppServices {
-    enum Tab: Hashable { case plan, routes, history, stats, settings }
+    enum Tab: Hashable { case plan, routes, planned, history, stats, settings }
 
     let container: ModelContainer
     let health = HKHealthStore()

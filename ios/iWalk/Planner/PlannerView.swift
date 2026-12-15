@@ -405,6 +405,12 @@ private struct PlannerPanel: View {
                     ElevationChart(elevation: elevation, intervalM: interval, color: RouteStyle.planned)
                         .frame(height: 90)
                 }
+                if let start = planned.coords.first {
+                    ForecastButton(target: ForecastTarget(
+                        name: model.editingRoute?.name ?? model.suggestedName, activity: model.activity, start: start,
+                        distanceKm: planned.distanceKm, durationMin: planned.durationMin,
+                        routeId: model.editingRoute?.id))
+                }
             }
 
             HStack {

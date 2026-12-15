@@ -51,6 +51,8 @@ targets:
         NSCameraUsageDescription: iWalk uses the camera to add photos and videos to your walks.
         NSMicrophoneUsageDescription: iWalk uses the microphone to record voice notes on your walks.
         NSPhotoLibraryUsageDescription: iWalk finds the photos you took during a walk, so you can add them to it.
+        NSRemindersFullAccessUsageDescription: iWalk adds a reminder for the walks you plan, with the route and its forecast.
+        NSCalendarsWriteOnlyAccessUsageDescription: iWalk adds the walks you plan to your calendar, with the route and its forecast.
         UIBackgroundModes: [location, workout-processing]
         NSSupportsLiveActivities: true
         IWalkBaseURL: $(IWALK_BASE_URL)

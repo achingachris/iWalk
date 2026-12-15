@@ -179,8 +179,47 @@ public enum RouteReview: String, Sendable {
     case created
 }
 
+/// A walk scheduled for later on a saved route, from the forecast sheet. Shown with a countdown
+/// in the Planned tab; a notification reminds before it starts.
+@Model
+public final class PlannedWalk {
+    @Attribute(.unique) public var id: UUID = UUID()
+    public var routeId: UUID?
+    public var routeName: String = ""
+    public var activityRaw: String = ActivityKind.walk.rawValue
+    public var start: Date = Date.now
+    public var durationMin: Double = 0
+    public var distanceKm: Double = 0
+    /// Where the route starts, for the forecast.
+    public var latitude: Double = 0
+    public var longitude: Double = 0
+    /// Minutes before the start that the notification comes; nil for none.
+    public var remindMinutes: Int? = 30
+    public var createdAt: Date = Date.now
+    /// The walk that did it, once one of this route starts near the planned time.
+    public var sessionId: UUID?
+
+    public init(routeId: UUID?, routeName: String, activity: ActivityKind, start: Date, durationMin: Double,
+                distanceKm: Double, startCoordinate: Coordinate, remindMinutes: Int?) {
+        self.routeId = routeId
+        self.routeName = routeName
+        activityRaw = activity.rawValue
+        self.start = start
+        self.durationMin = durationMin
+        self.distanceKm = distanceKm
+        latitude = startCoordinate.latitude
+        longitude = startCoordinate.longitude
+        self.remindMinutes = remindMinutes
+    }
+
+    public var activity: ActivityKind { ActivityKind(rawValue: activityRaw) ?? .walk }
+    public var startCoordinate: Coordinate { Coordinate(latitude: latitude, longitude: longitude) }
+    public var end: Date { start.addingTimeInterval(max(durationMin, 15) * 60) }
+}
+
 public enum iWalkSchema {
-    public static let models: [any PersistentModel.Type] = [RouteRecord.self, SessionRecord.self, WalkMedia.self]
+    public static let models: [any PersistentModel.Type] = [RouteRecord.self, SessionRecord.self, WalkMedia.self,
+                                                            PlannedWalk.self]
 
     @MainActor
     public static func makeContainer() -> ModelContainer {

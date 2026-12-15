@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension AppServices.Tab: CaseIterable, Identifiable {
-    static var allCases: [AppServices.Tab] { [.plan, .routes, .history, .stats, .settings] }
+    static var allCases: [AppServices.Tab] { [.plan, .routes, .planned, .history, .stats, .settings] }
 
     var id: Self { self }
 
@@ -9,6 +9,7 @@ extension AppServices.Tab: CaseIterable, Identifiable {
         switch self {
         case .plan: "Plan"
         case .routes: "Routes"
+        case .planned: "Planned"
         case .history: "History"
         case .stats: "Stats"
         case .settings: "Settings"
@@ -19,6 +20,7 @@ extension AppServices.Tab: CaseIterable, Identifiable {
         switch self {
         case .plan: "map"
         case .routes: "list.bullet"
+        case .planned: "calendar.badge.clock"
         case .history: "clock.arrow.circlepath"
         case .stats: "chart.bar.xaxis"
         case .settings: "gearshape"
@@ -39,8 +41,8 @@ struct FloatingTabBar: View {
     static let reservedHeight: CGFloat = 64
 
     private static let buttonSize: CGFloat = 56
-    private static let tabWidth: CGFloat = 56
-    private static let minimizeWidth: CGFloat = 46
+    private static let tabWidth: CGFloat = 52   // six tabs fit a 402 pt wide phone
+    private static let minimizeWidth: CGFloat = 40
     private static let spacing: CGFloat = 2
     private static let inset: CGFloat = 4
     private static let openHeight: CGFloat = 54 + inset * 2
@@ -152,7 +154,7 @@ struct FloatingTabBar: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 34, height: 34)
                         .background(.primary.opacity(0.08), in: Circle())
                         .frame(width: Self.minimizeWidth, height: 54)
                         .contentShape(Rectangle())

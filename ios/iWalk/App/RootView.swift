@@ -27,6 +27,7 @@ struct RootView: View {
         TabView(selection: $services.selectedTab) {
             Tab(value: AppServices.Tab.plan) { PlannerView().floatingTabContent() }
             Tab(value: AppServices.Tab.routes) { RoutesView().floatingTabContent() }
+            Tab(value: AppServices.Tab.planned) { PlannedView().floatingTabContent() }
             Tab(value: AppServices.Tab.history) { HistoryView().floatingTabContent() }
             Tab(value: AppServices.Tab.stats) { StatsView().floatingTabContent() }
             Tab(value: AppServices.Tab.settings) { SettingsView().floatingTabContent() }
