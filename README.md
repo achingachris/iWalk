@@ -14,19 +14,38 @@ Demo routes around Fort Jesus, Old Town and Mama Ngina Drive in Mombasa.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/plan.png" width="240" alt="Planning a 1.93 km walking loop through Old Town with distance, time, climb and an elevation chart"><br><sub>Plan a walk, hike or run</sub></td>
-    <td align="center"><img src="docs/screenshots/saved-routes-map.png" width="240" alt="Two saved routes drawn as dashed purple lines on a map of Mombasa"><br><sub>Saved routes on the map</sub></td>
-    <td align="center"><img src="docs/screenshots/route-detail.png" width="240" alt="Route details with elevation profile and Start on Apple Watch and Start on iPhone buttons"><br><sub>Start on Apple Watch or iPhone</sub></td>
+    <td align="center"><img src="docs/screenshots/plan.png" width="240" alt="Planning a 1.46 km walking loop on a satellite map, with distance, time, climb, an elevation chart and weather"><br><sub>Plan a walk, hike or run</sub></td>
+    <td align="center"><img src="docs/screenshots/saved-routes-map.png" width="240" alt="Saved routes drawn on a satellite map of Mombasa, with the floating tab bar open"><br><sub>Saved routes on the map</sub></td>
+    <td align="center"><img src="docs/screenshots/route-detail.png" width="240" alt="Mama Ngina Drive Run route page with map, distance, time, climb, elevation profile and the current weather"><br><sub>Route details and weather</sub></td>
   </tr>
 </table>
 
-**Follow it offline**
+**Follow it, even offline**
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/live-walk.png" width="240" alt="Live walk with the planned route in grey and the walked track in orange, distance, pace and remaining distance"><br><sub>Live tracking</sub></td>
-    <td align="center"><img src="docs/screenshots/live-activity.png" width="240" alt="Lock screen Live Activity showing an off-route warning, distance, pace and distance left"><br><sub>Live Activity with off-route alert</sub></td>
-    <td align="center"><img src="docs/screenshots/route-review.png" width="240" alt="After a run that took a different path: the saved route and walked path with Update, Save as new route and Keep original"><br><sub>Took a different path? Update the route</sub></td>
+    <td align="center"><img src="docs/screenshots/live-walk.png" width="240" alt="Live run at 38% done, with 2.01 km left, an estimated finish time, a progress ring and a bar along the route; the map colours the part already run"><br><sub>Live progress</sub></td>
+    <td align="center"><img src="docs/screenshots/live-terrain.png" width="240" alt="Live Terrain page with the route elevation filled up to the current spot and 17 m of climb left"><br><sub>Climb still ahead</sub></td>
+    <td align="center"><img src="docs/screenshots/live-activity.png" width="240" alt="Lock Screen Live Activity at 34% done with a progress bar, km left, distance, pace and finish time"><br><sub>Lock Screen progress</sub></td>
+  </tr>
+</table>
+
+**Plan ahead and look back**
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/planned.png" width="240" alt="Planned tab with the next run counting down to Wednesday 07:00 and its forecast"><br><sub>Planned walks with a countdown</sub></td>
+    <td align="center"><img src="docs/screenshots/history.png" width="240" alt="History list of walks with source, weather, favourites and a prompt to review a different path"><br><sub>History</sub></td>
+    <td align="center"><img src="docs/screenshots/walk-detail.png" width="240" alt="A finished run with the saved route and the path walked, stats, the weather at the time and moments"><br><sub>Walk details, weather and moments</sub></td>
+  </tr>
+</table>
+
+**Stats**
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/stats.png" width="240" alt="Stats for the year: distance, time, walks, calories and pace tiles, and monthly distance bars coloured by change"><br><sub>Totals and trends</sub></td>
+    <td align="center"><img src="docs/screenshots/stats-habits.png" width="240" alt="Records and a weekday by time-of-day grid on a colour scale, with the insight that most walks are on Thursday mornings"><br><sub>Records and habits</sub></td>
   </tr>
 </table>
 
@@ -46,6 +65,9 @@ Demo routes around Fort Jesus, Old Town and Mama Ngina Drive in Mombasa.
 - **Follow routes offline** on iPhone or Apple Watch, with live stats, off-route alerts, a Live Activity on the lock screen, and a plain route view when map tiles aren't available.
 - **Start on Apple Watch from the iPhone.** The Watch records the workout (with heart rate) and the phone shows it live. You can also start a walk without a route on either device.
 - **Phone ↔ Watch sync** over Bluetooth or local Wi-Fi: routes go to the Watch, finished walks come back to the phone.
+- **Live progress** with % done, km left, an estimated finish, the climb still ahead, pace by minute and km splits, and the same progress bar on the Lock Screen and Dynamic Island.
+- **Weather and planned walks.** Forecasts from Open-Meteo show the best times to go. Schedule a walk in iWalk with a countdown and a reminder, or add it to Calendar or Reminders.
+- **History and stats.** Favourite walks, add photos, videos, voice notes and notes, share a walk as an image, and see totals, trends, records and walking habits.
 - **Routes learn from your walks.** If you walked a different path, iWalk offers to update the saved route. A walk without a plan is saved as a new route once you're online.
 
 ## Requirements
