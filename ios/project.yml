@@ -32,6 +32,8 @@ targets:
     # Each target folder's PrivacyInfo.xcprivacy is picked up from its sources and copied as a resource.
     sources:
       - path: iWalk
+      # Liquid Glass app icon made in Icon Composer, shared with the Watch app.
+      - path: Shared/AppIcon.icon
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_PREFIX).iwalk
@@ -99,6 +101,7 @@ targets:
     platform: watchOS
     sources:
       - path: iWalkWatch
+      - path: Shared/AppIcon.icon
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_PREFIX).iwalk.watchkitapp
