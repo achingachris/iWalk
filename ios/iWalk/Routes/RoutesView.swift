@@ -34,7 +34,7 @@ struct RoutesView: View {
             .overlay {
                 if routes.isEmpty {
                     ContentUnavailableView("No saved routes", systemImage: "map",
-                                           description: Text("Plan a route while online, or tap Start for a walk without one. It's saved as a route when you finish."))
+                                           description: Text("Plan a route while online, or tap Start for a walk without one. When you finish, iWalk asks whether to save it as a route."))
                 }
             }
             .navigationTitle("Routes")
@@ -52,8 +52,8 @@ struct RoutesView: View {
         }
     }
 
-    /// Start a walk, hike or run without a planned route. When it ends (and the phone is online)
-    /// it is saved as a new route.
+    /// Start a walk, hike or run without a planned route. When it ends, iWalk asks whether to
+    /// save the path as a route (SaveWalkSheet).
     private var startMenu: some View {
         Menu {
             if sync.canStartOnWatch {

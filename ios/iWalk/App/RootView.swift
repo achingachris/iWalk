@@ -21,6 +21,13 @@ struct RootView: View {
     private var unreviewed: [SessionRecord]
     @Query(filter: #Predicate<SessionRecord> { $0.routeReviewRaw == "pending" })
     private var pendingReviews: [SessionRecord]
+    /// Walks started without a route, newest first, waiting for "Save as a route?".
+    @Query(filter: #Predicate<SessionRecord> { $0.routeReviewRaw == "awaitingSave" },
+           sort: \SessionRecord.end, order: .reverse)
+    private var awaitingSave: [SessionRecord]
+    @State private var savePrompt: SessionRecord?
+    /// Asked once per launch; a walk whose sheet was swiped away waits in History instead.
+    @State private var askedToSave: Set<UUID> = []
 
     var body: some View {
         @Bindable var services = services
@@ -29,7 +36,7 @@ struct RootView: View {
             tab(.routes) { RoutesView() }
             tab(.planned) { PlannedView() }
             tab(.history) { HistoryView() }
-                .badge(pendingReviews.count)
+                .badge(pendingReviews.count + awaitingSave.count)
             tab(.stats) { StatsView() }
         }
         .minimizingTabBarOnScroll()
@@ -38,6 +45,15 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: workoutShown) {
             LiveWorkoutView()
+        }
+        .sheet(item: $savePrompt) { session in
+            SaveWalkSheet(session: session)
+                .presentationDetents([.large])
+        }
+        // After a walk without a route (on the iPhone or the Watch), ask whether to save it as one.
+        .task(id: SavePromptTrigger(newest: awaitingSave.first?.id, busy: workoutShown.wrappedValue,
+                                    settings: services.showingSettings)) {
+            await askToSaveNewestWalk()
         }
         .task { await services.requestHealthAuthorization() }
         // Check walks against their routes on launch, when a new walk arrives, and when back online.
@@ -60,6 +76,23 @@ struct RootView: View {
     /// Only the workout itself ends the live screen, so the setter ignores dismissal.
     private var workoutShown: Binding<Bool> {
         Binding(get: { tracking.state != .idle || mirror.isActive }, set: { _ in })
+    }
+
+    /// Waits for the live screen to finish closing, then asks about the newest walk without a
+    /// route, if it ended in the last six hours (older ones wait in History).
+    private func askToSaveNewestWalk() async {
+        guard !workoutShown.wrappedValue, !services.showingSettings, savePrompt == nil,
+              let walk = awaitingSave.first, !askedToSave.contains(walk.id),
+              walk.end > .now.addingTimeInterval(-6 * 3600) else { return }
+        try? await Task.sleep(for: .milliseconds(800))
+        guard !Task.isCancelled else { return }
+        askedToSave.insert(walk.id)
+        savePrompt = walk
+    }
+
+    private struct SavePromptTrigger: Equatable {
+        let newest: UUID?
+        let busy, settings: Bool
     }
 
     private struct OfflineTrigger: Equatable {

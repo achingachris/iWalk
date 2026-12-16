@@ -429,6 +429,10 @@ private struct PlannerPanel: View {
                 }
             } else if !hasPoints {
                 hint
+                // Or skip planning: record the path and decide afterwards whether it's a route.
+                if model.editingRoute == nil {
+                    QuickStartButton(activity: model.activity)
+                }
             }
         }
         .padding(.horizontal, 16)

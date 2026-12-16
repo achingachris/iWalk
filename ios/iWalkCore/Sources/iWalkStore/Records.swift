@@ -177,6 +177,9 @@ public enum RouteReview: String, Sendable {
     case dismissed
     /// A walk without a planned route was saved as a new route.
     case created
+    /// A walk without a planned route that followed none of the saved ones; waiting for the
+    /// user to save it as a route (or not).
+    case awaitingSave
 }
 
 /// A walk scheduled for later on a saved route, from the forecast sheet. Shown with a countdown

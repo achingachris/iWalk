@@ -197,6 +197,10 @@ private struct SessionRow: View {
                     Label("Different path from the route. Review", systemImage: "arrow.triangle.branch")
                         .font(.caption.bold())
                         .foregroundStyle(.orange)
+                } else if session.routeReview == .awaitingSave {
+                    Label("Save as a route?", systemImage: "plus.square.on.square")
+                        .font(.caption.bold())
+                        .foregroundStyle(RouteStyle.saved)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -397,11 +401,11 @@ struct SessionDetailView: View {
         .task { await fillVitalsFromHealth() }
     }
 
-    /// Any walk can become a route, unless it already is one or is being made into one
-    /// automatically (an iWalk walk recorded without a route, waiting to go online).
+    /// Any walk can become a route, unless it already is one or hasn't been checked against the
+    /// saved routes yet (a walk recorded without a route, just finished).
     @ViewBuilder private var saveAsRouteSection: some View {
-        let automatic = session.source != .health && session.routeId == nil && session.routeReview == nil
-        if session.routeReview != .created, !automatic,
+        let unchecked = session.source != .health && session.routeId == nil && session.routeReview == nil
+        if session.routeReview != .created, !unchecked,
            Geo.length(of: session.trackPoints.map(\.coordinate)) >= RouteReviewer.minimumNewRouteM {
             Section {
                 Button {
@@ -454,17 +458,9 @@ private struct RouteReviewSection: View {
     @State private var confirmingUpdate = false
 
     var body: some View {
-        if session.source != .health, session.routeId == nil, session.routeReview == nil,
-           Geo.length(of: track) >= RouteReviewer.minimumNewRouteM {
-            Section {
-                Label(network.isOnline ? "Saving this walk as a route…" : "This walk will be saved as a route, matched to the map, when you're online.",
-                      systemImage: "map")
-                    .font(.subheadline)
-                if let error = reviewer.lastError { Text(error).font(.caption).foregroundStyle(.red) }
-            }
-        } else if session.routeId != nil {
+        if session.routeId != nil {
             switch session.routeReview {
-            case .created:
+            case .created, .awaitingSave:
                 EmptyView()
             case .pending:
                 if let proposal = session.routeProposal { pendingSection(proposal) }
