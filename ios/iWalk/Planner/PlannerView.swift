@@ -24,7 +24,6 @@ struct PlannerView: View {
     @State private var heading: Double = 0
     /// The planner panel, or (minimized) a small pill beside the tab button.
     @State private var panelExpanded = false
-    @State private var panelHeight: CGFloat = 0
     /// Measured (with its 8 pt bottom margin); starts at the pill's minimum so the map doesn't
     /// shift once it's measured.
     @State private var pillHeight: CGFloat = 64
@@ -130,11 +129,12 @@ struct PlannerView: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            // Above the planner panel or pill (both float over the map).
+        // Above the pill; with the panel open, in the top leading corner instead, since above the
+        // panel it can run into MapKit's controls where the screen is short for the panel (iPhone Duo closed).
+        .overlay(alignment: selected == nil && panelExpanded ? .topLeading : .bottomTrailing) {
             MapLookMenu()
                 .padding()
-                .padding(.bottom, selected == nil ? (panelExpanded ? panelHeight : pillHeight) : 0)
+                .padding(.bottom, selected == nil && !panelExpanded ? pillHeight : 0)
         }
         .safeAreaInset(edge: .top) {
             if !network.isOnline {
@@ -159,7 +159,6 @@ struct PlannerView: View {
         .overlay(alignment: .bottom) {
             if selected == nil && panelExpanded {
                 PlannerPanel(showingSave: $showingSave, routeName: $routeName, onCollapse: collapsePanel)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
                     // At most 70% of the screen, so some map stays visible; taller content scrolls.
                     .containerRelativeFrame(.vertical, alignment: .bottom) { length, _ in length * 0.7 }
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))

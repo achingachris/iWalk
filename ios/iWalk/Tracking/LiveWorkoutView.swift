@@ -115,6 +115,12 @@ private struct PhoneTrackingView: View {
                 .tint(tracking.activity.liveColor)
                 .controlSize(.large)
                 .disabled(tracking.state != .running)
+                // On the button, so where the dialog shows as a popover (wide screens) it points here.
+                .confirmationDialog("Finish this workout?", isPresented: $confirmingStop) {
+                    Button("Save") { Task { await tracking.stop() } }
+                    Button("Discard", role: .destructive) { tracking.discard() }
+                    Button("Keep going", role: .cancel) {}
+                }
             }
             .padding(.horizontal)
             .padding(.top, 18)
@@ -123,14 +129,9 @@ private struct PhoneTrackingView: View {
                 UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                     .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea(edges: [.bottom, .horizontal])
             }
             .padding(.top, -28)
-        }
-        .confirmationDialog("Finish this workout?", isPresented: $confirmingStop) {
-            Button("Save") { Task { await tracking.stop() } }
-            Button("Discard", role: .destructive) { tracking.discard() }
-            Button("Keep going", role: .cancel) {}
         }
     }
 }
@@ -208,7 +209,7 @@ private struct MirroredView: View {
                 UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                     .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea(edges: [.bottom, .horizontal])
             }
             .padding(.top, -28)
         }
