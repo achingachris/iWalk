@@ -47,6 +47,8 @@ struct SettingsView: View {
 
                 OfflineMapsSection()
 
+                SpotifySettingsSection()
+
                 Section("Apple Watch") {
                     NavigationLink {
                         SyncDebugView()

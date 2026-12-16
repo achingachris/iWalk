@@ -25,6 +25,7 @@ struct iWalkApp: App {
                 .environment(services.network)
                 .environment(services.reviewer)
                 .environment(services.healthImporter)
+                .environment(services.music)
         }
         .modelContainer(services.container)
     }
@@ -69,6 +70,7 @@ final class AppServices {
     let tracking: TrackingSession
     let reviewer: RouteReviewer
     let healthImporter: HealthImporter
+    let music: WalkMusic
 
     var selectedTab: Tab = .plan
     /// Settings is shown as a sheet from the gear button in each tab.
@@ -84,6 +86,7 @@ final class AppServices {
         mirror = MirroredWorkout(health: health, liveActivity: liveActivity)
         tracking = TrackingSession(health: health, context: container.mainContext, liveActivity: liveActivity)
         tracking.mirror = mirror
+        music = WalkMusic(spotify: SpotifyClient(), context: container.mainContext, network: network)
         mirror.install()
         sync.activate()
     }

@@ -9,6 +9,7 @@ struct RootView: View {
     @Environment(MirroredWorkout.self) private var mirror
     @Environment(NetworkMonitor.self) private var network
     @Environment(RouteReviewer.self) private var reviewer
+    @Environment(WalkMusic.self) private var music
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var context
     @AppStorage(OfflineMaps.enabledKey) private var offlineMapsEnabled = false
@@ -56,6 +57,18 @@ struct RootView: View {
             await askToSaveNewestWalk()
         }
         .task { await services.requestHealthAuthorization() }
+        // Spotify: the route's playlist starts with the walk, and the live screen shows what's playing.
+        .onChange(of: LiveMusicKey(live: workoutShown.wrappedValue,
+                                   route: tracking.route?.id ?? mirror.latest?.routeId), initial: true) { _, key in
+            music.walkChanged(isLive: key.live, routeID: key.route)
+        }
+        // After a walk, and when back online, give finished walks their songs and Music Mood.
+        .task(id: MusicTrigger(walks: sessions.count, live: workoutShown.wrappedValue, online: network.isOnline,
+                               connected: music.spotify.isConnected)) {
+            guard !workoutShown.wrappedValue else { return }
+            try? await Task.sleep(for: .seconds(2))   // let Spotify's recently played list catch up
+            await music.summarizePending()
+        }
         // Check walks against their routes on launch, when a new walk arrives, and when back online.
         .task(id: ReviewTrigger(unreviewed: unreviewed.count, online: network.isOnline)) {
             await reviewer.reviewPending()
@@ -93,6 +106,16 @@ struct RootView: View {
     private struct SavePromptTrigger: Equatable {
         let newest: UUID?
         let busy, settings: Bool
+    }
+
+    private struct LiveMusicKey: Equatable {
+        let live: Bool
+        let route: UUID?
+    }
+
+    private struct MusicTrigger: Equatable {
+        let walks: Int
+        let live, online, connected: Bool
     }
 
     private struct OfflineTrigger: Equatable {

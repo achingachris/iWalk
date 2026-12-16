@@ -24,6 +24,10 @@
 	<string>$(IWALK_API_KEY)</string>
 	<key>IWalkBaseURL</key>
 	<string>$(IWALK_BASE_URL)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>spotify</string>
+	</array>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>iWalk adds the walks you plan to your calendar, with the route and its forecast.</string>
 	<key>NSCameraUsageDescription</key>
@@ -42,6 +46,8 @@
 	<string>iWalk adds a reminder for the walks you plan, with the route and its forecast. It doesn't read your other reminders.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>SpotifyClientID</key>
+	<string>$(SPOTIFY_CLIENT_ID)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

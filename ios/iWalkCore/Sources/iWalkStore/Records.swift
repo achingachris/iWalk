@@ -17,6 +17,10 @@ public final class RouteRecord {
     @Attribute(.externalStorage) public var waypointsData: Data
     @Attribute(.externalStorage) public var coordsData: Data
     public var elevProfileData: Data?
+    /// The Spotify playlist that starts with this route (phone only, never synced).
+    public var playlistURI: String? = nil
+    public var playlistName: String? = nil
+    public var playlistImageURL: String? = nil
 
     public init(_ dto: RouteDTO) {
         id = dto.id
@@ -89,6 +93,11 @@ public final class SessionRecord {
     public var name: String? = nil
     /// Marked with the heart in History.
     public var isFavorite: Bool = false
+    /// The songs heard on the walk (JSON, from Spotify), and their mood in a few words.
+    public var musicData: Data? = nil
+    public var musicMood: String? = nil
+    /// When the walk's music was looked up; nil until then.
+    public var musicCheckedAt: Date? = nil
 
     public init(_ dto: SessionDTO) {
         id = dto.id

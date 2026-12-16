@@ -139,6 +139,7 @@ struct RouteDetailView: View {
     @Environment(AppServices.self) private var services
     @Environment(TrackingSession.self) private var tracking
     @Environment(MirroredWorkout.self) private var mirror
+    @Environment(WalkMusic.self) private var music
 
     @State private var renaming = false
     @State private var newName = ""
@@ -211,9 +212,22 @@ struct RouteDetailView: View {
                 }
             }
 
+            if music.spotify.isConfigured {
+                Section {
+                    PlaylistRow(playlist: Binding(get: { route.playlist }, set: { choice in
+                        route.playlist = choice
+                        try? context.save()
+                    }))
+                } header: {
+                    Text("Music")
+                } footer: {
+                    Text("Starts in Spotify when you start this route, on the iPhone or the Watch.")
+                }
+            }
+
             Section {
                 Button("Edit in planner", systemImage: "pencil") {
-                    services.planner.load(dto)
+                    services.planner.load(dto, playlist: route.playlist)
                     services.selectedTab = .plan
                 }
                 Button("Rename", systemImage: "character.cursor.ibeam") {

@@ -9,6 +9,8 @@ final class PlannerModel {
     var waypoints: [Coordinate] = [] { didSet { scheduleRecalc() } }
     var activity: ActivityKind = .walk { didSet { scheduleRecalc() } }
     var isLoop = false { didSet { scheduleRecalc() } }
+    /// The Spotify playlist that starts with the route.
+    var playlist: PlaylistChoice?
 
     private(set) var planned: PlannedRoute?
     private(set) var isPlanning = false
@@ -39,13 +41,15 @@ final class PlannerModel {
 
     func clear() {
         editingRoute = nil
+        playlist = nil
         waypoints = []
         planned = nil
         error = nil
     }
 
-    func load(_ route: RouteDTO) {
+    func load(_ route: RouteDTO, playlist: PlaylistChoice? = nil) {
         editingRoute = route
+        self.playlist = playlist
         activity = route.activity
         isLoop = route.isLoop
         waypoints = route.waypoints
@@ -101,8 +105,11 @@ final class PlannerModel {
         let id = dto.id
         if let existing = try context.fetch(FetchDescriptor<RouteRecord>(predicate: #Predicate { $0.id == id })).first {
             existing.update(from: dto)
+            existing.playlist = playlist
         } else {
-            context.insert(RouteRecord(dto))
+            let record = RouteRecord(dto)
+            record.playlist = playlist
+            context.insert(record)
         }
         try context.save()
         sync.routesChanged()

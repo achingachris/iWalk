@@ -181,6 +181,11 @@ private struct SessionRow: View {
                         Label("No map", systemImage: "map")
                     }
                     WalkWeatherBadge(session: session)
+                    if let mood = session.musicMood {
+                        Label(mood, systemImage: "music.note")
+                            .lineLimit(1)
+                            .accessibilityLabel("Music Mood: \(mood)")
+                    }
                     if session.name != nil, let route = session.routeName, route != session.title {
                         Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                             .lineLimit(1)
@@ -361,6 +366,7 @@ struct SessionDetailView: View {
                 }
                 WalkWeatherRow(session: session)
             }
+            SessionMusicSection(session: session)
             MomentsSection(session: session, media: media, thumbnails: thumbnails, moments: moments)
             RouteReviewSection(session: session, original: planned, track: track)
             saveAsRouteSection

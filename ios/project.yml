@@ -60,6 +60,10 @@ targets:
         NSSupportsLiveActivities: true
         IWalkBaseURL: $(IWALK_BASE_URL)
         IWalkAPIKey: $(IWALK_API_KEY)
+        # Spotify app client ID (Spotify Developer Dashboard). Empty hides the music features.
+        SpotifyClientID: $(SPOTIFY_CLIENT_ID)
+        # So iWalk can tell whether Spotify is installed before opening a playlist in it.
+        LSApplicationQueriesSchemes: [spotify]
     entitlements:
       path: iWalk/iWalk.entitlements
       properties:

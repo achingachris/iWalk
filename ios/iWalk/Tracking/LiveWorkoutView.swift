@@ -97,6 +97,7 @@ private struct PhoneTrackingView: View {
             }
 
             VStack(spacing: 12) {
+                NowPlayingBar()
                 LiveDashboard(data: data)
                 if let error = tracking.lastError {
                     Text(error).font(.caption).foregroundStyle(.red)
@@ -197,6 +198,7 @@ private struct MirroredView: View {
             }
 
             VStack(spacing: 10) {
+                NowPlayingBar()
                 LiveDashboard(data: data)
                 Text(mirror.isPaused ? "Paused on Watch" : "Pause or end the workout on your Watch.")
                     .font(.footnote)

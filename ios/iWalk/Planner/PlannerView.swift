@@ -318,7 +318,7 @@ private struct SavedRouteCard: View {
             services.selectedTab = .routes
         }
         Button("Edit", systemImage: "pencil") {
-            model.load(route.dto)
+            model.load(route.dto, playlist: route.playlist)
             onClose()
         }
     }
@@ -521,6 +521,7 @@ private struct PlannerPanel: View {
                 Label("My routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
             }
             .accessibilityLabel("Show saved routes")
+            PlaylistButton(playlist: $model.playlist)
         }
         .toggleStyle(.button)
         .buttonStyle(.bordered)
