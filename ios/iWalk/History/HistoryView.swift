@@ -9,6 +9,7 @@ struct HistoryView: View {
     @Query(sort: \SessionRecord.start, order: .reverse) private var sessions: [SessionRecord]
     @Environment(AppServices.self) private var services
     @Environment(RouteReviewer.self) private var reviewer
+    @Environment(HealthImporter.self) private var importer
     @State private var healthWorkouts: [HKWorkout] = []
     @AppStorage("historyFavoritesOnly") private var favoritesOnly = false
     @State private var savingID: UUID?
@@ -97,7 +98,10 @@ struct HistoryView: View {
                 }
             }
             .refreshable { await loadWorkouts() }
-            .task { await loadWorkouts() }
+            .task {
+                await loadWorkouts()
+                await importer.refillMissingTracks()   // Health copies whose GPS route came late
+            }
             .alert("Save as route", isPresented: Binding(get: { message != nil },
                                                          set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }

@@ -120,11 +120,35 @@ final class HealthImporter {
                 }
             }
             try context.save()
+            await refillMissingTracks()
             lastSync = .now
             state = .finished(summary)
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+
+    /// A Watch workout's GPS route reaches the iPhone's Health some time after the workout itself,
+    /// so a walk imported in between comes in with no track. Look again for those from the last week,
+    /// and fill the track in once Health has it. Runs after a sync and whenever History opens.
+    func refillMissingTracks() async {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        let health = SessionSource.health.rawValue
+        let since = Date.now.addingTimeInterval(-7 * 86400)
+        let recent = (try? context.fetch(FetchDescriptor<SessionRecord>(
+            predicate: #Predicate { $0.sourceRaw == health && $0.end > since }))) ?? []
+        var changed = false
+        for session in recent where session.trackPoints.count < 2 {
+            guard let uuid = session.healthKitUUID,
+                  let workout = try? await HKSampleQueryDescriptor(
+                      predicates: [.workout(HKQuery.predicateForObject(with: uuid))], sortDescriptors: []
+                  ).result(for: self.health).first,
+                  let track = try? await Self.trackPoints(for: workout, in: self.health), track.count >= 2,
+                  let data = try? JSONCoding.encoder.encode(track) else { continue }
+            session.trackData = data
+            changed = true
+        }
+        if changed { try? context.save() }
     }
 
     private func fetchWorkouts(since start: Date?) async throws -> [HKWorkout] {
