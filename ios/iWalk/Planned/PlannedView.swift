@@ -10,8 +10,10 @@ struct PlannedView: View {
     @Query(sort: \SessionRecord.start, order: .reverse) private var sessions: [SessionRecord]
     @Query(sort: \RouteRecord.name) private var routes: [RouteRecord]
     @Environment(\.modelContext) private var context
+    @Environment(PhoneSync.self) private var sync
     @State private var picking = false
     @State private var target: ForecastTarget?
+    @State private var editingPlan: PlannedWalk?
 
     /// The walk that did a plan: one of its route, started within 3 hours of the planned time.
     private func walk(for plan: PlannedWalk) -> SessionRecord? {
@@ -27,7 +29,8 @@ struct PlannedView: View {
                 List {
                     if let next = upcoming.first {
                         Section {
-                            NextPlanCard(plan: next, route: routes.first { $0.id == next.routeId }) { delete(next) }
+                            NextPlanCard(plan: next, route: routes.first { $0.id == next.routeId },
+                                         onEdit: { editingPlan = next }) { delete(next) }
                                 .listRowInsets(EdgeInsets())
                                 .listRowBackground(Color.clear)
                         }
@@ -35,8 +38,21 @@ struct PlannedView: View {
                     if upcoming.count > 1 {
                         Section("Coming up") {
                             ForEach(upcoming.dropFirst()) { plan in
-                                PlanRow(plan: plan, status: .upcoming)
-                                    .swipeActions { Button("Delete", role: .destructive) { delete(plan) } }
+                                Button {
+                                    editingPlan = plan
+                                } label: {
+                                    PlanRow(plan: plan, status: .upcoming)
+                                }
+                                .foregroundStyle(.primary)
+                                .accessibilityHint("Change the time or reminder")
+                                .swipeActions {
+                                    Button("Delete", role: .destructive) { delete(plan) }
+                                    Button("Edit", systemImage: "pencil") { editingPlan = plan }.tint(.blue)
+                                }
+                                .contextMenu {
+                                    Button("Edit", systemImage: "pencil") { editingPlan = plan }
+                                    Button("Delete", systemImage: "trash", role: .destructive) { delete(plan) }
+                                }
                             }
                         }
                     }
@@ -80,6 +96,12 @@ struct PlannedView: View {
                 }
             }
             .sheet(item: $target) { ForecastSheet(target: $0) }
+            .sheet(item: $editingPlan) { plan in
+                ForecastSheet(target: ForecastTarget(name: plan.routeName, activity: plan.activity,
+                                                     start: plan.startCoordinate, distanceKm: plan.distanceKm,
+                                                     durationMin: plan.durationMin, routeId: plan.routeId),
+                              editing: plan)
+            }
         }
     }
 
@@ -87,6 +109,7 @@ struct PlannedView: View {
         PlanNotifications.cancel(plan.id)
         context.delete(plan)
         try? context.save()
+        sync.routesChanged()
     }
 }
 
@@ -95,16 +118,89 @@ struct PlannedView: View {
 private struct NextPlanCard: View {
     let plan: PlannedWalk
     let route: RouteRecord?
+    let onEdit: () -> Void
     let onDelete: () -> Void
     @Environment(TrackingSession.self) private var tracking
     @Environment(MirroredWorkout.self) private var mirror
     @Environment(AppServices.self) private var services
     @Environment(NetworkMonitor.self) private var network
+    @Environment(PhoneSync.self) private var sync
     @State private var forecast: WeatherSummary?
     @State private var confirmingDelete = false
+    @State private var startingOnWatch = false
+    @State private var startMessage: String?
     @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 40
     @ScaledMetric(relativeTo: .title) private var ringSize: CGFloat = 92
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var startBusy: Bool { tracking.state != .idle || mirror.isActive || startingOnWatch }
+
+    /// Start on the Watch when one is paired with iWalk (it records heart rate and mirrors here),
+    /// with the iPhone as the other choice; otherwise just on the iPhone. The plan's activity wins
+    /// over the route's, so a run planned on a walking route starts as a run.
+    @ViewBuilder private func startButtons(_ dto: RouteDTO) -> some View {
+        VStack(spacing: 8) {
+            if sync.canStartOnWatch {
+                Button {
+                    startOnWatch(dto)
+                } label: {
+                    HStack {
+                        if startingOnWatch { ProgressView() }
+                        Label(startingOnWatch ? "Starting on Watch…" : "Start on Apple Watch", systemImage: "applewatch")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .foregroundStyle(Color("NextUpCard"))
+                Button {
+                    startOnPhone(dto)
+                } label: {
+                    Label("Start on iPhone", systemImage: "iphone")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+            } else {
+                Button {
+                    startOnPhone(dto)
+                } label: {
+                    Label("Start \(plan.activity.title.lowercased())", systemImage: "play.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .foregroundStyle(Color("NextUpCard"))
+            }
+            if let startMessage {
+                Text(startMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .controlSize(.large)
+        .disabled(startBusy)
+    }
+
+    private func startOnPhone(_ dto: RouteDTO) {
+        startMessage = nil
+        tracking.start(route: dto, activity: plan.activity)
+        startMessage = tracking.lastError
+    }
+
+    private func startOnWatch(_ dto: RouteDTO) {
+        startMessage = nil
+        startingOnWatch = true
+        Task {
+            startMessage = await services.startOnWatch(activity: plan.activity, route: dto)
+            startingOnWatch = false
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -125,6 +221,7 @@ private struct NextPlanCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
+                    Button("Change time or reminder", systemImage: "pencil", action: onEdit)
                     if let route {
                         Button("Open route", systemImage: "map") {
                             services.routesPath = [route.id]
@@ -165,6 +262,9 @@ private struct NextPlanCard: View {
                 Label(plan.start.formatted(.dateTime.weekday(.wide).hour().minute()), systemImage: "calendar")
                 Label(Format.distance(km: plan.distanceKm), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                 Label(Format.minutes(plan.durationMin), systemImage: "clock")
+                if let playlist = plan.playlist ?? route?.playlist {
+                    Label(playlist.name, systemImage: "music.note").lineLimit(1)
+                }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.white.opacity(0.9))
@@ -187,20 +287,9 @@ private struct NextPlanCard: View {
                 .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
             }
 
-            if let route, plan.start.timeIntervalSinceNow < 3600 {
-                Button {
-                    tracking.start(route: route.dto, activity: route.dto.activity)
-                } label: {
-                    Label("Start \(plan.activity.title.lowercased())", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(.white)
-                .foregroundStyle(Color("NextUpCard"))
-                .disabled(tracking.state != .idle || mirror.isActive)
+            // Always there, so the next walk can be started on the Watch (or iPhone) early too.
+            if let route {
+                startButtons(route.dto)
             }
         }
         .padding(18)
@@ -311,6 +400,13 @@ private struct PlanRow: View {
                 Text("\(plan.start.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute())) · \(Format.distance(km: plan.distanceKm))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let playlist = plan.playlist {
+                    Label(playlist.name, systemImage: "music.note")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .labelStyle(CompactLabel())
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(trailing)

@@ -36,6 +36,12 @@ struct NowPlayingBar: View {
                 .font(.caption)
                 .foregroundStyle(.orange)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        } else if music.isOfflineDuringWalk {
+            Label("Offline: songs from Spotify will be added to this walk once you're back online.",
+                  systemImage: "wifi.slash")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -61,6 +67,7 @@ struct AlbumArt: View {
 
 /// Signs in to Spotify in a web sheet.
 struct ConnectSpotifyButton: View {
+    var title = "Connect Spotify"
     @Environment(WalkMusic.self) private var music
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var connecting = false
@@ -72,7 +79,7 @@ struct ConnectSpotifyButton: View {
                 connect()
             } label: {
                 HStack {
-                    Label(connecting ? "Connecting…" : "Connect Spotify", systemImage: "music.note.list")
+                    Label(connecting ? "Connecting…" : title, systemImage: "music.note.list")
                     if connecting { Spacer(); ProgressView() }
                 }
             }
@@ -112,6 +119,10 @@ struct SpotifySettingsSection: View {
                     .foregroundStyle(.secondary)
             } else if music.spotify.isConnected {
                 LabeledContent("Connected as", value: music.spotify.displayName ?? "Spotify")
+                if !music.spotify.allowsAppRemote {
+                    // Sign-ins from before iWalk asked for App Remote can't follow songs offline.
+                    ConnectSpotifyButton(title: "Reconnect to follow songs offline")
+                }
                 Button("Disconnect Spotify", systemImage: "xmark.circle", role: .destructive) {
                     music.spotify.disconnect()
                 }
@@ -122,7 +133,7 @@ struct SpotifySettingsSection: View {
             Text("Spotify")
         } footer: {
             Text(music.spotify.isConfigured
-                 ? "Pick a playlist for a route and it starts with the walk. During a walk iWalk shows what's playing, and afterwards sums up the songs as a Music Mood. Starting music from iWalk needs Spotify Premium."
+                 ? "Pick a playlist for a route and it starts with the walk. During a walk iWalk shows what's playing, also from a downloaded playlist with no signal, and afterwards sums up the songs as a Music Mood. Starting music from iWalk needs Spotify Premium."
                  : "Add SPOTIFY_CLIENT_ID to Config/Local.xcconfig, and \(SpotifyClient.redirectURI) as a Redirect URI of your app in the Spotify Developer Dashboard, then build again.")
         }
     }
@@ -296,6 +307,11 @@ struct SessionMusicSection: View {
                         Text(note).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Text(summaryLine(music)).font(.caption).foregroundStyle(.secondary)
+                    if session.musicCheckedAt == nil {
+                        Label("Songs played offline appear here once Spotify syncs them.", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.vertical, 2)
                 DisclosureGroup("\(music.plays.count) \(music.plays.count == 1 ? "song" : "songs")", isExpanded: $showingSongs) {

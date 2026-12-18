@@ -368,6 +368,8 @@ private struct WaypointHandle: View {
 
 private struct PlannerPanel: View {
     @Environment(PlannerModel.self) private var model
+    @Environment(PhoneSync.self) private var sync
+    @Environment(\.modelContext) private var context
     @Binding var showingSave: Bool
     @Binding var routeName: String
     let onCollapse: () -> Void
@@ -418,10 +420,16 @@ private struct PlannerPanel: View {
                 }
                 AdaptiveStack(spacing: 10) {
                     if let start = planned.coords.first {
+                        let name = model.editingRoute?.name ?? model.suggestedName
                         ForecastButton(target: ForecastTarget(
-                            name: model.editingRoute?.name ?? model.suggestedName, activity: model.activity,
+                            name: name, activity: model.activity,
                             start: start, distanceKm: planned.distanceKm, durationMin: planned.durationMin,
-                            routeId: model.editingRoute?.id), compact: true)
+                            routeId: model.editingRoute?.id,
+                            // A new route is saved when it's scheduled, so it can show in Planned.
+                            saveRoute: model.editingRoute == nil ? { [model, context, sync] in
+                                (try? model.save(name: name, context: context, sync: sync))?.id
+                            } : nil,
+                            playlist: model.playlist), compact: true)
                             .tint(color)
                     }
                     saveButton

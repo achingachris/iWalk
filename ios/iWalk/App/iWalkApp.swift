@@ -88,7 +88,13 @@ final class AppServices {
         tracking.mirror = mirror
         music = WalkMusic(spotify: SpotifyClient(), context: container.mainContext, network: network)
         mirror.install()
+        sync.onWatchSession = { [mirror] session in mirror.watchSessionArrived(session) }
         sync.activate()
+        // Planned walks now sync to the Watch with the routes; send the existing ones once.
+        if !UserDefaults.standard.bool(forKey: "plansSentToWatch") {
+            UserDefaults.standard.set(true, forKey: "plansSentToWatch")
+            sync.routesChanged()
+        }
     }
 
     /// Launches the Watch app into a workout ("Start on Apple Watch"), optionally following a route.

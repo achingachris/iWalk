@@ -33,7 +33,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>iWalk uses the camera to take photos and videos for your walks.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>iWalk reads your workouts, their routes, distance, energy and heart rate to show them in your history and stats.</string>
+	<string>iWalk reads your workouts, their routes, distance, energy and heart rate to show them in your history and stats, and your age to work out heart-rate zones.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>iWalk saves your walks, hikes and runs to Health, with their route, distance and energy burned.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

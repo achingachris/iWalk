@@ -10,6 +10,7 @@ struct RootView: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(RouteReviewer.self) private var reviewer
     @Environment(WalkMusic.self) private var music
+    @Environment(PhoneSync.self) private var sync
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var context
     @AppStorage(OfflineMaps.enabledKey) private var offlineMapsEnabled = false
@@ -63,11 +64,18 @@ struct RootView: View {
             music.walkChanged(isLive: key.live, routeID: key.route)
         }
         // After a walk, and when back online, give finished walks their songs and Music Mood.
+        // Songs played offline reach Spotify only when its app is back online, so walks still missing
+        // songs are looked at again on coming back to iWalk and every few minutes while it's open.
         .task(id: MusicTrigger(walks: sessions.count, live: workoutShown.wrappedValue, online: network.isOnline,
-                               connected: music.spotify.isConnected)) {
+                               connected: music.spotify.isConnected, active: scenePhase == .active)) {
             guard !workoutShown.wrappedValue else { return }
             try? await Task.sleep(for: .seconds(2))   // let Spotify's recently played list catch up
             await music.summarizePending()
+            while scenePhase == .active, network.isOnline, music.hasOpenWalks {
+                try? await Task.sleep(for: .seconds(300))
+                guard !Task.isCancelled else { return }
+                await music.summarizePending()
+            }
         }
         // Check walks against their routes on launch, when a new walk arrives, and when back online.
         .task(id: ReviewTrigger(unreviewed: unreviewed.count, online: network.isOnline)) {
@@ -82,7 +90,10 @@ struct RootView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             mirror.isForeground = phase == .active
-            if phase == .active { mirror.startLiveActivityIfPossible() }
+            if phase == .active {
+                mirror.startLiveActivityIfPossible()
+                sync.resendIfNeeded()   // routes the Watch hasn't confirmed get another go
+            }
         }
     }
 
@@ -115,7 +126,7 @@ struct RootView: View {
 
     private struct MusicTrigger: Equatable {
         let walks: Int
-        let live, online, connected: Bool
+        let live, online, connected, active: Bool
     }
 
     private struct OfflineTrigger: Equatable {

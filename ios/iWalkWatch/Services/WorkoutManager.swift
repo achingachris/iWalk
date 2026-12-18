@@ -24,12 +24,56 @@ final class WorkoutManager: NSObject {
     private(set) var lastSession: SessionDTO?
     private(set) var lastError: String?
 
+    /// A finished kilometre: which one, and how long it took.
+    struct Split: Equatable {
+        var km: Int
+        var seconds: TimeInterval
+        var at: Date
+    }
+    private(set) var splits: [Split] = []
+    /// Pace over roughly the last minute or two, seconds per km; nil until there's enough to go on.
+    private(set) var currentPaceSecPerKm: Double?
+    /// The highest heart rate expected, for zones: 220 minus age when Health knows the birthday.
+    private(set) var maxHeartRate: Double = 190
+    /// (elapsed seconds, km) samples for the current pace.
+    private var paceSamples: [(elapsed: TimeInterval, km: Double)] = []
+
+    var averagePaceSecPerKm: Double? {
+        guard distanceKm > 0.05, let elapsed = builder?.elapsedTime else { return nil }
+        return elapsed / distanceKm
+    }
+
+    /// Share of the route done, 0 to 1; nil without a route.
+    var routeFraction: Double? {
+        guard let route, route.distanceKm > 0, let remainingKm else { return nil }
+        return min(1, max(0, 1 - remainingKm / route.distanceKm))
+    }
+
+    /// Heart-rate zone 1 to 5, by share of the maximum (under 60%, 60–70, 70–80, 80–90, 90 and up).
+    var heartZone: Int? {
+        guard let heartRate, heartRate > 0 else { return nil }
+        let share = heartRate / maxHeartRate
+        switch share {
+        case ..<0.6: return 1
+        case ..<0.7: return 2
+        case ..<0.8: return 3
+        case ..<0.9: return 4
+        default: return 5
+        }
+    }
+
     /// Called with the finished session so it can be queued for the phone.
     var onFinished: ((SessionDTO) -> Void)?
     /// Looks up a synced route by id (set by WatchServices).
     var routeLookup: ((UUID) -> RouteDTO?)?
+    /// Asks the iPhone for the route list again: the workout's route hasn't reached the Watch yet.
+    var onMissingRoute: (() -> Void)?
+    /// A route the iPhone asked to follow that wasn't on the Watch yet; followed once it syncs.
+    private var awaitedRouteId: UUID?
     /// The latest "start this route" request from the iPhone, waiting for the workout configuration.
     private var pendingStart: WatchStartRequest?
+    /// Set while a workout is being started, so two starts (configuration and request) can't race.
+    private var isStarting = false
 
     private let health = HKHealthStore()
     private let locationManager = CLLocationManager()
@@ -59,11 +103,17 @@ final class WorkoutManager: NSObject {
         }
     }
 
-    func start(activity: ActivityKind, route: RouteDTO?) async {
-        guard phase == .idle || phase == .summary else { return }
-        await requestAuthorization()
+    /// - Parameter fromPhone: launched by the iPhone, maybe in the background. The workout must
+    ///   start right away then, and a permission prompt can't show, so it isn't asked for.
+    func start(activity: ActivityKind, route: RouteDTO?, fromPhone: Bool = false) async {
+        guard phase == .idle || phase == .summary, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+        if !fromPhone { await requestAuthorization() }
         self.route = route
-        self.activity = route?.activity ?? activity
+        // The given activity wins over the route's: a run planned on a walking route is a run.
+        self.activity = activity
+        awaitedRouteId = nil
         progress = route.map { RouteProgress($0.coords) }
         remainingKm = route?.distanceKm
         detector.reset()
@@ -71,6 +121,13 @@ final class WorkoutManager: NSObject {
         track = TrackAccumulator(maxAccuracyM: 30)
         heartRate = nil
         averageHeartRate = nil
+        splits = []
+        paceSamples = []
+        currentPaceSecPerKm = nil
+        if let birthday = try? health.dateOfBirthComponents(), let year = birthday.year {
+            let age = Calendar.current.component(.year, from: .now) - year
+            if (10...100).contains(age) { maxHeartRate = Double(220 - age) }
+        }
         distanceKm = 0
         activeEnergyKcal = 0
         lastSession = nil
@@ -95,8 +152,8 @@ final class WorkoutManager: NSObject {
             // The iPhone's "follow this route" request can arrive while the workout is still
             // starting (after startFromPhone read it, before we were running). Apply it now.
             if self.route == nil, let request = pendingStart, request.isFresh, request.activity == self.activity,
-               let id = request.routeId, let found = routeLookup?(id) {
-                follow(found)
+               let id = request.routeId {
+                follow(id)
             }
             pendingStart = nil
 
@@ -118,11 +175,14 @@ final class WorkoutManager: NSObject {
     func startFromPhone(_ configuration: HKWorkoutConfiguration) async {
         let kind = ActivityKind(workoutActivityType: configuration.activityType)
         var route: RouteDTO?
+        var missing: UUID?
         if let request = pendingStart, request.isFresh, request.activity == kind, let id = request.routeId {
             route = routeLookup?(id)
+            if route == nil { missing = id }
         }
         pendingStart = nil
-        await start(activity: kind, route: route)
+        await start(activity: kind, route: route, fromPhone: true)
+        if let missing, phase == .running { follow(missing) }
     }
 
     /// The route id can arrive just before or just after the configuration; handle both orders.
@@ -130,12 +190,43 @@ final class WorkoutManager: NSObject {
         guard request.isFresh else { return }
         switch phase {
         case .running, .paused:
-            if route == nil, request.activity == activity, let id = request.routeId, let found = routeLookup?(id) {
-                follow(found)
+            if route == nil, request.activity == activity, let id = request.routeId {
+                follow(id)
             }
         case .idle, .summary, .ending:
             pendingStart = request
+            // Normally the workout configuration from the iPhone starts the workout. If it hasn't
+            // within a few seconds (the app was already open, or the launch was dropped), start
+            // from the request itself.
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                guard phase == .idle || phase == .summary, let pending = pendingStart, pending == request,
+                      request.isFresh else { return }
+                pendingStart = nil
+                let route = request.routeId.flatMap { routeLookup?($0) }
+                await start(activity: request.activity, route: route, fromPhone: true)
+                if route == nil, let id = request.routeId, phase == .running { follow(id) }
+            }
         }
+    }
+
+    /// Follows the route with this id, or, when it hasn't synced to the Watch yet, asks the iPhone
+    /// for the routes and follows it once they arrive (`routesUpdated`).
+    private func follow(_ id: UUID) {
+        if let found = routeLookup?(id) {
+            follow(found)
+        } else {
+            awaitedRouteId = id
+            onMissingRoute?()
+        }
+    }
+
+    /// New routes arrived from the iPhone.
+    func routesUpdated() {
+        guard phase == .running || phase == .paused, route == nil, let id = awaitedRouteId,
+              let found = routeLookup?(id) else { return }
+        awaitedRouteId = nil
+        follow(found)
     }
 
     private func follow(_ route: RouteDTO) {
@@ -211,12 +302,32 @@ final class WorkoutManager: NSObject {
     }
 
     fileprivate func handle(distanceKm: Double?, heartRate: Double?, averageHeartRate: Double?, energy: Double?) {
-        if let distanceKm { self.distanceKm = distanceKm }
+        if let distanceKm, distanceKm != self.distanceKm {
+            self.distanceKm = distanceKm
+            distanceChanged()
+        }
         if let heartRate { self.heartRate = heartRate }
         if let averageHeartRate { self.averageHeartRate = averageHeartRate }
         if let energy { activeEnergyKcal = energy }
         // Heart rate keeps the phone's view fresh even when standing still (no new GPS fixes).
         sendMirrorUpdate(force: false)
+    }
+
+    /// Keeps the current pace and marks each finished kilometre with a tap on the wrist.
+    private func distanceChanged() {
+        guard phase == .running, let elapsed = builder?.elapsedTime else { return }
+        paceSamples.append((elapsed, distanceKm))
+        paceSamples.removeAll { elapsed - $0.elapsed > 180 }
+        if let first = paceSamples.first(where: { elapsed - $0.elapsed >= 60 }) ?? paceSamples.first,
+           elapsed - first.elapsed >= 30, distanceKm - first.km > 0.02 {
+            currentPaceSecPerKm = (elapsed - first.elapsed) / (distanceKm - first.km)
+        }
+        let whole = Int(distanceKm)
+        if whole > (splits.last?.km ?? 0) {
+            let previous = splits.reduce(0) { $0 + $1.seconds }
+            splits.append(Split(km: whole, seconds: elapsed - previous, at: .now))
+            WKInterfaceDevice.current().play(.directionUp)
+        }
     }
 
     private func sendMirrorUpdate(force: Bool) {
@@ -235,6 +346,7 @@ final class WorkoutManager: NSObject {
     }
 
     private func finish(at end: Date) async {
+        locationManager.stopUpdatingLocation()
         guard let builder, let session else { return }
         do {
             try await builder.endCollection(at: end)
@@ -273,6 +385,20 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         let message = error.localizedDescription
         Task { @MainActor in self.lastError = message }
+    }
+
+    /// Pause, resume or end, sent from the iPhone's live view.
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
+        let commands = data.compactMap { try? JSONCoding.decoder.decode(MirrorCommand.self, from: $0) }
+        Task { @MainActor in
+            for command in commands {
+                switch command {
+                case .pause: self.pause()
+                case .resume: self.resume()
+                case .end: self.end()
+                }
+            }
+        }
     }
 }
 

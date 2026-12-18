@@ -200,9 +200,7 @@ private struct MirroredView: View {
             VStack(spacing: 10) {
                 NowPlayingBar()
                 LiveDashboard(data: data)
-                Text(mirror.isPaused ? "Paused on Watch" : "Pause or end the workout on your Watch.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                MirrorControls()
             }
             .padding(.horizontal)
             .padding(.top, 18)
@@ -214,6 +212,63 @@ private struct MirroredView: View {
                     .ignoresSafeArea(edges: [.bottom, .horizontal])
             }
             .padding(.top, -28)
+        }
+    }
+}
+
+/// Pause, resume and end a Watch workout from the iPhone. Out of range, the live view can be
+/// closed instead; the walk syncs here once the Watch ends it.
+private struct MirrorControls: View {
+    @Environment(MirroredWorkout.self) private var mirror
+    @State private var message: String?
+    @State private var confirmingEnd = false
+    @State private var sending = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if mirror.isConnected {
+                HStack(spacing: 10) {
+                    Button {
+                        send(mirror.isPaused ? .resume : .pause)
+                    } label: {
+                        Label(mirror.isPaused ? "Resume" : "Pause", systemImage: mirror.isPaused ? "play.fill" : "pause.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(mirror.isPaused ? .green : .yellow)
+                    Button(role: .destructive) {
+                        confirmingEnd = true
+                    } label: {
+                        Label("End", systemImage: "xmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .confirmationDialog("End the workout on your Watch?", isPresented: $confirmingEnd, titleVisibility: .visible) {
+                        Button("End Workout", role: .destructive) { send(.end) }
+                    }
+                }
+                .controlSize(.large)
+                .disabled(sending)
+            } else {
+                Button("Close Live View", systemImage: "xmark.circle") { mirror.closeLiveView() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                Text("The Watch keeps recording. The walk shows up here when it ends.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.orange)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: mirror.isPaused)
+    }
+
+    private func send(_ command: MirrorCommand) {
+        sending = true
+        Task {
+            message = await mirror.send(command)
+            sending = false
         }
     }
 }

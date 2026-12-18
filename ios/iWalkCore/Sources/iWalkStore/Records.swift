@@ -210,6 +210,10 @@ public final class PlannedWalk {
     public var createdAt: Date = Date.now
     /// The walk that did it, once one of this route starts near the planned time.
     public var sessionId: UUID?
+    /// The Spotify playlist for this walk; when nil, the route's own playlist plays.
+    public var playlistURI: String? = nil
+    public var playlistName: String? = nil
+    public var playlistImageURL: String? = nil
 
     public init(routeId: UUID?, routeName: String, activity: ActivityKind, start: Date, durationMin: Double,
                 distanceKm: Double, startCoordinate: Coordinate, remindMinutes: Int?) {
@@ -226,6 +230,18 @@ public final class PlannedWalk {
 
     public var activity: ActivityKind { ActivityKind(rawValue: activityRaw) ?? .walk }
     public var startCoordinate: Coordinate { Coordinate(latitude: latitude, longitude: longitude) }
+
+    public var dto: PlannedWalkDTO {
+        PlannedWalkDTO(id: id, routeId: routeId, routeName: routeName, activity: activity, start: start,
+                       durationMin: durationMin, distanceKm: distanceKm, latitude: latitude, longitude: longitude)
+    }
+
+    public convenience init(_ dto: PlannedWalkDTO) {
+        self.init(routeId: dto.routeId, routeName: dto.routeName, activity: dto.activity, start: dto.start,
+                  durationMin: dto.durationMin, distanceKm: dto.distanceKm,
+                  startCoordinate: Coordinate(latitude: dto.latitude, longitude: dto.longitude), remindMinutes: nil)
+        id = dto.id
+    }
     public var end: Date { start.addingTimeInterval(max(durationMin, 15) * 60) }
 }
 
@@ -278,6 +294,20 @@ extension ModelContext {
         try delete(model: RouteRecord.self)
         for r in routes { insert(RouteRecord(r)) }
         try save()
+    }
+
+    /// Replace the planned walks with the phone's (used by the Watch).
+    public func replacePlans(with plans: [PlannedWalkDTO]) throws {
+        try delete(model: PlannedWalk.self)
+        for plan in plans { insert(PlannedWalk(plan)) }
+        try save()
+    }
+
+    /// Planned walks that haven't ended yet, for the Watch.
+    public func upcomingPlanDTOs() throws -> [PlannedWalkDTO] {
+        let cutoff = Date.now.addingTimeInterval(-3 * 3600)
+        return try fetch(FetchDescriptor<PlannedWalk>(predicate: #Predicate { $0.start > cutoff },
+                                                      sortBy: [SortDescriptor(\.start)])).map(\.dto)
     }
 
     public func allRouteDTOs() throws -> [RouteDTO] {

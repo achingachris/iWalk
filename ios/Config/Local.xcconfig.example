@@ -13,5 +13,6 @@ IWALK_BASE_URL = https:/$()/203.0.113.10.sslip.io
 IWALK_API_KEY = paste-the-value-of-IWALK_KEY-from-server/.env
 
 // Optional: Spotify. Create an app at developer.spotify.com/dashboard, add the Redirect URI
-// iwalk-spotify://callback, tick Web API, and paste its Client ID here.
+// iwalk-spotify://callback, tick Web API and iOS, add the app's bundle ID under iOS (for App
+// Remote, which follows songs with no internet), and paste its Client ID here.
 SPOTIFY_CLIENT_ID =

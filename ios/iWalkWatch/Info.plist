@@ -21,7 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>iWalk reads heart rate, distance and energy during your workout.</string>
+	<string>iWalk reads heart rate, distance and energy during your workout, and your age to show heart-rate zones.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>iWalk saves your walks, hikes and runs, with their route, to Health.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -32,6 +32,10 @@
 	</array>
 	<key>WKApplication</key>
 	<true/>
+	<key>WKBackgroundModes</key>
+	<array>
+		<string>workout-processing</string>
+	</array>
 	<key>WKCompanionAppBundleIdentifier</key>
 	<string>$(BUNDLE_PREFIX).iwalk</string>
 </dict>

@@ -15,6 +15,8 @@ final class SpotifyClient {
     private static let scopes = [
         "user-read-currently-playing", "user-read-playback-state", "user-modify-playback-state",
         "user-read-recently-played", "playlist-read-private", "playlist-read-collaborative",
+        // App Remote (SpotifyRemote): follow and control the Spotify app on this iPhone, also offline.
+        "app-remote-control",
     ]
     private static let nameKey = "spotifyDisplayName"
 
@@ -40,6 +42,19 @@ final class SpotifyClient {
         var access: String
         var refresh: String
         var expires: Date
+        /// The scopes granted, space separated; nil for tokens from before iWalk kept them.
+        var scope: String?
+    }
+
+    /// The sign-in allows App Remote. Sign-ins from before iWalk asked for it don't.
+    var allowsAppRemote: Bool { token?.scope?.split(separator: " ").contains("app-remote-control") == true }
+
+    /// A token for App Remote: refreshed when online; offline, the last one, which the Spotify app
+    /// may still take.
+    func appRemoteToken(online: Bool) async -> String? {
+        guard allowsAppRemote else { return nil }
+        if online, let fresh = try? await validToken() { return fresh.access }
+        return token?.access
     }
 
     init() {
@@ -227,7 +242,8 @@ final class SpotifyClient {
         refreshTask = task
         defer { refreshTask = nil }
         do {
-            let fresh = try await task.value
+            var fresh = try await task.value
+            fresh.scope = fresh.scope ?? token.scope
             store(fresh)
             return fresh
         } catch SpotifyError.signIn {
@@ -257,7 +273,7 @@ final class SpotifyClient {
             throw SpotifyError.signIn("Spotify didn't send a refresh token.")
         }
         return Token(access: reply.access_token, refresh: refresh,
-                     expires: .now.addingTimeInterval(TimeInterval(reply.expires_in)))
+                     expires: .now.addingTimeInterval(TimeInterval(reply.expires_in)), scope: reply.scope)
     }
 
     private func store(_ token: Token) {
@@ -269,6 +285,7 @@ final class SpotifyClient {
         let access_token: String
         let refresh_token: String?
         let expires_in: Int
+        let scope: String?
     }
 
     private struct TokenError: Decodable {

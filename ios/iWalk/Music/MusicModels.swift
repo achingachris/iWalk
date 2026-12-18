@@ -93,6 +93,21 @@ extension RouteRecord {
     }
 }
 
+extension PlannedWalk {
+    var playlist: PlaylistChoice? {
+        get {
+            guard let playlistURI else { return nil }
+            return PlaylistChoice(uri: playlistURI, name: playlistName ?? "Playlist",
+                                  imageURL: playlistImageURL.flatMap(URL.init(string:)))
+        }
+        set {
+            playlistURI = newValue?.uri
+            playlistName = newValue?.name
+            playlistImageURL = newValue?.imageURL?.absoluteString
+        }
+    }
+}
+
 extension SessionRecord {
     var music: WalkMusicSummary? {
         get { musicData.flatMap { try? JSONDecoder().decode(WalkMusicSummary.self, from: $0) } }

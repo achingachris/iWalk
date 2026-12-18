@@ -155,25 +155,9 @@ enum DaySlot: Int, CaseIterable, Identifiable {
 enum StatsMath {
     /// Weeks in a row with at least one walk, ending this week (or last week, while this week
     /// has no walk yet), and the longest such run ever.
+    /// Shared with the Watch (`WalkStats`), so both show the same streak.
     static func weekStreaks(_ walks: [WalkFacts], now: Date = .now) -> (current: Int, longest: Int) {
-        let calendar = Calendar.current
-        let weeks = Set(walks.compactMap { calendar.dateInterval(of: .weekOfYear, for: $0.start)?.start })
-        guard !weeks.isEmpty else { return (0, 0) }
-        let sorted = weeks.sorted()
-        var longest = 1, run = 1
-        for i in 1..<max(sorted.count, 1) where sorted.count > 1 {
-            let expected = calendar.date(byAdding: .weekOfYear, value: 1, to: sorted[i - 1])!
-            run = calendar.isDate(expected, equalTo: sorted[i], toGranularity: .weekOfYear) ? run + 1 : 1
-            longest = max(longest, run)
-        }
-        guard var week = calendar.dateInterval(of: .weekOfYear, for: now)?.start else { return (0, longest) }
-        if !weeks.contains(week) { week = calendar.date(byAdding: .weekOfYear, value: -1, to: week)! }
-        var current = 0
-        while weeks.contains(week) {
-            current += 1
-            week = calendar.date(byAdding: .weekOfYear, value: -1, to: week)!
-        }
-        return (current, longest)
+        WalkStats.weekStreaks(weeks: Set(walks.compactMap { WalkStats.weekStart(of: $0.start) }), now: now)
     }
 
     /// Walk counts by weekday (0 = the calendar's first weekday) and time of day.
