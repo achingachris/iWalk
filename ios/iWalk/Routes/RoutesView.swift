@@ -34,10 +34,11 @@ struct RoutesView: View {
             .overlay {
                 if routes.isEmpty {
                     ContentUnavailableView("No saved routes", systemImage: "map",
-                                           description: Text("Plan a route while online, or tap Start for a walk without one. It's saved as a route when you finish."))
+                                           description: Text("Plan a route while online, or tap Start for a walk without one. When you finish, iWalk asks whether to save it as a route."))
                 }
             }
             .navigationTitle("Routes")
+            .settingsToolbarButton()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     startMenu
@@ -51,8 +52,8 @@ struct RoutesView: View {
         }
     }
 
-    /// Start a walk, hike or run without a planned route. When it ends (and the phone is online)
-    /// it is saved as a new route.
+    /// Start a walk, hike or run without a planned route. When it ends, iWalk asks whether to
+    /// save the path as a route (SaveWalkSheet).
     private var startMenu: some View {
         Menu {
             if sync.canStartOnWatch {
@@ -99,6 +100,7 @@ struct RoutesView: View {
 private struct RouteCard: View {
     let route: RouteRecord
     let colorIndex: Int
+    @ScaledMetric(relativeTo: .headline) private var iconWidth: CGFloat = 22
 
     var body: some View {
         let coords = route.coords
@@ -107,14 +109,15 @@ private struct RouteCard: View {
             RouteThumbnail(id: route.id, updatedAt: route.updatedAt, coords: coords, colorIndex: colorIndex)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 8) {
+            AdaptiveStack(spacing: 8) {
                 Image(systemName: route.activity.systemImage)
                     .foregroundStyle(color)
-                    .frame(width: 22)
+                    .frame(width: iconWidth)
                 Text(route.name)
                     .font(.headline)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 RouteShapeBadge(kind: RouteShapeKind.classify(coords), color: color)
             }
             Text([Format.distance(km: route.distanceKm), Format.minutes(route.durationMin),
@@ -136,6 +139,7 @@ struct RouteDetailView: View {
     @Environment(AppServices.self) private var services
     @Environment(TrackingSession.self) private var tracking
     @Environment(MirroredWorkout.self) private var mirror
+    @Environment(WalkMusic.self) private var music
 
     @State private var renaming = false
     @State private var newName = ""
@@ -208,9 +212,22 @@ struct RouteDetailView: View {
                 }
             }
 
+            if music.spotify.isConfigured {
+                Section {
+                    PlaylistRow(playlist: Binding(get: { route.playlist }, set: { choice in
+                        route.playlist = choice
+                        try? context.save()
+                    }))
+                } header: {
+                    Text("Music")
+                } footer: {
+                    Text("Starts in Spotify when you start this route, on the iPhone or the Watch.")
+                }
+            }
+
             Section {
                 Button("Edit in planner", systemImage: "pencil") {
-                    services.planner.load(dto)
+                    services.planner.load(dto, playlist: route.playlist)
                     services.selectedTab = .plan
                 }
                 Button("Rename", systemImage: "character.cursor.ibeam") {
@@ -258,31 +275,9 @@ struct RouteDetailView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 12) {
-                if sync.canStartOnWatch {
-                    Button {
-                        Task { await startOnWatch(dto) }
-                    } label: {
-                        Label(watchStart == .starting ? "Starting…" : "Start on Watch", systemImage: "applewatch")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button {
-                        startOnPhone(dto)
-                    } label: {
-                        Label("Start on iPhone", systemImage: "iphone")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button {
-                        startOnPhone(dto)
-                    } label: {
-                        Label("Start \(dto.activity.title.lowercased())", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { startButtons(dto) }
+                VStack(spacing: 8) { startButtons(dto) }
             }
             .controlSize(.large)
             .disabled(busy)
@@ -290,6 +285,33 @@ struct RouteDetailView: View {
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    @ViewBuilder private func startButtons(_ dto: RouteDTO) -> some View {
+        if sync.canStartOnWatch {
+            Button {
+                Task { await startOnWatch(dto) }
+            } label: {
+                Label(watchStart == .starting ? "Starting…" : "Start on Watch", systemImage: "applewatch")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button {
+                startOnPhone(dto)
+            } label: {
+                Label("Start on iPhone", systemImage: "iphone")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        } else {
+            Button {
+                startOnPhone(dto)
+            } label: {
+                Label("Start \(dto.activity.title.lowercased())", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+        }
     }
 
     private func startOnPhone(_ dto: RouteDTO) {

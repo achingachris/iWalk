@@ -17,6 +17,10 @@ public final class RouteRecord {
     @Attribute(.externalStorage) public var waypointsData: Data
     @Attribute(.externalStorage) public var coordsData: Data
     public var elevProfileData: Data?
+    /// The Spotify playlist that starts with this route (phone only, never synced).
+    public var playlistURI: String? = nil
+    public var playlistName: String? = nil
+    public var playlistImageURL: String? = nil
 
     public init(_ dto: RouteDTO) {
         id = dto.id
@@ -89,6 +93,11 @@ public final class SessionRecord {
     public var name: String? = nil
     /// Marked with the heart in History.
     public var isFavorite: Bool = false
+    /// The songs heard on the walk (JSON, from Spotify), and their mood in a few words.
+    public var musicData: Data? = nil
+    public var musicMood: String? = nil
+    /// When the walk's music was looked up; nil until then.
+    public var musicCheckedAt: Date? = nil
 
     public init(_ dto: SessionDTO) {
         id = dto.id
@@ -177,6 +186,9 @@ public enum RouteReview: String, Sendable {
     case dismissed
     /// A walk without a planned route was saved as a new route.
     case created
+    /// A walk without a planned route that followed none of the saved ones; waiting for the
+    /// user to save it as a route (or not).
+    case awaitingSave
 }
 
 /// A walk scheduled for later on a saved route, from the forecast sheet. Shown with a countdown
@@ -198,6 +210,10 @@ public final class PlannedWalk {
     public var createdAt: Date = Date.now
     /// The walk that did it, once one of this route starts near the planned time.
     public var sessionId: UUID?
+    /// The Spotify playlist for this walk; when nil, the route's own playlist plays.
+    public var playlistURI: String? = nil
+    public var playlistName: String? = nil
+    public var playlistImageURL: String? = nil
 
     public init(routeId: UUID?, routeName: String, activity: ActivityKind, start: Date, durationMin: Double,
                 distanceKm: Double, startCoordinate: Coordinate, remindMinutes: Int?) {
@@ -214,6 +230,18 @@ public final class PlannedWalk {
 
     public var activity: ActivityKind { ActivityKind(rawValue: activityRaw) ?? .walk }
     public var startCoordinate: Coordinate { Coordinate(latitude: latitude, longitude: longitude) }
+
+    public var dto: PlannedWalkDTO {
+        PlannedWalkDTO(id: id, routeId: routeId, routeName: routeName, activity: activity, start: start,
+                       durationMin: durationMin, distanceKm: distanceKm, latitude: latitude, longitude: longitude)
+    }
+
+    public convenience init(_ dto: PlannedWalkDTO) {
+        self.init(routeId: dto.routeId, routeName: dto.routeName, activity: dto.activity, start: dto.start,
+                  durationMin: dto.durationMin, distanceKm: dto.distanceKm,
+                  startCoordinate: Coordinate(latitude: dto.latitude, longitude: dto.longitude), remindMinutes: nil)
+        id = dto.id
+    }
     public var end: Date { start.addingTimeInterval(max(durationMin, 15) * 60) }
 }
 
@@ -266,6 +294,20 @@ extension ModelContext {
         try delete(model: RouteRecord.self)
         for r in routes { insert(RouteRecord(r)) }
         try save()
+    }
+
+    /// Replace the planned walks with the phone's (used by the Watch).
+    public func replacePlans(with plans: [PlannedWalkDTO]) throws {
+        try delete(model: PlannedWalk.self)
+        for plan in plans { insert(PlannedWalk(plan)) }
+        try save()
+    }
+
+    /// Planned walks that haven't ended yet, for the Watch.
+    public func upcomingPlanDTOs() throws -> [PlannedWalkDTO] {
+        let cutoff = Date.now.addingTimeInterval(-3 * 3600)
+        return try fetch(FetchDescriptor<PlannedWalk>(predicate: #Predicate { $0.start > cutoff },
+                                                      sortBy: [SortDescriptor(\.start)])).map(\.dto)
     }
 
     public func allRouteDTOs() throws -> [RouteDTO] {

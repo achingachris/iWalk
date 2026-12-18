@@ -24,13 +24,21 @@ settings:
 packages:
   iWalkCore:
     path: iWalkCore
+  # Spotify's iOS SDK, for App Remote: follows and controls the Spotify app on this iPhone
+  # directly, so what's playing is known even with no internet.
+  SpotifyiOS:
+    url: https://github.com/spotify/ios-sdk
+    from: 5.0.1
 
 targets:
   iWalk:
     type: application
     platform: iOS
+    # Each target folder's PrivacyInfo.xcprivacy is picked up from its sources and copied as a resource.
     sources:
       - path: iWalk
+      # Liquid Glass app icon made in Icon Composer, shared with the Watch app.
+      - path: Shared/AppIcon.icon
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_PREFIX).iwalk
@@ -45,18 +53,22 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocationWhenInUseUsageDescription: iWalk uses your location to follow your route and record your walk, hike or run, even with no internet.
-        NSHealthShareUsageDescription: iWalk reads your workouts and heart rate to show your history.
-        NSHealthUpdateUsageDescription: iWalk saves your walks, hikes and runs, with their route, to Health.
-        NSCameraUsageDescription: iWalk uses the camera to add photos and videos to your walks.
-        NSMicrophoneUsageDescription: iWalk uses the microphone to record voice notes on your walks.
-        NSPhotoLibraryUsageDescription: iWalk finds the photos you took during a walk, so you can add them to it.
-        NSRemindersFullAccessUsageDescription: iWalk adds a reminder for the walks you plan, with the route and its forecast.
+        NSLocationWhenInUseUsageDescription: iWalk uses your location to show where you are on the map, follow your route and record your walk, hike or run, even with no internet.
+        NSHealthShareUsageDescription: iWalk reads your workouts, their routes, distance, energy and heart rate to show them in your history and stats, and your age to work out heart-rate zones.
+        NSHealthUpdateUsageDescription: iWalk saves your walks, hikes and runs to Health, with their route, distance and energy burned.
+        NSCameraUsageDescription: iWalk uses the camera to take photos and videos for your walks.
+        NSMicrophoneUsageDescription: iWalk uses the microphone to record voice notes, and the sound in videos you take, on your walks.
+        NSPhotoLibraryUsageDescription: iWalk finds the photos and videos you took during a walk, so you can add them to it. It doesn't change or upload your library.
+        NSRemindersFullAccessUsageDescription: iWalk adds a reminder for the walks you plan, with the route and its forecast. It doesn't read your other reminders.
         NSCalendarsWriteOnlyAccessUsageDescription: iWalk adds the walks you plan to your calendar, with the route and its forecast.
         UIBackgroundModes: [location, workout-processing]
         NSSupportsLiveActivities: true
         IWalkBaseURL: $(IWALK_BASE_URL)
         IWalkAPIKey: $(IWALK_API_KEY)
+        # Spotify app client ID (Spotify Developer Dashboard). Empty hides the music features.
+        SpotifyClientID: $(SPOTIFY_CLIENT_ID)
+        # So iWalk can tell whether Spotify is installed before opening a playlist in it.
+        LSApplicationQueriesSchemes: [spotify]
     entitlements:
       path: iWalk/iWalk.entitlements
       properties:
@@ -67,6 +79,7 @@ targets:
         product: iWalkCore
       - package: iWalkCore
         product: iWalkStore
+      - package: SpotifyiOS
       - target: iWalkWidgets
       - target: iWalkWatch
     scheme: {}
@@ -98,6 +111,7 @@ targets:
     platform: watchOS
     sources:
       - path: iWalkWatch
+      - path: Shared/AppIcon.icon
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_PREFIX).iwalk.watchkitapp
@@ -111,9 +125,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKCompanionAppBundleIdentifier: $(BUNDLE_PREFIX).iwalk
+        # watchOS reads WKBackgroundModes: needed for "Start on Apple Watch" to launch the app
+        # in the background and keep the workout running.
+        WKBackgroundModes: [workout-processing]
         UIBackgroundModes: [workout-processing]
         NSLocationWhenInUseUsageDescription: iWalk uses your location to follow your route and record the workout route.
-        NSHealthShareUsageDescription: iWalk reads heart rate, distance and energy during your workout.
+        NSHealthShareUsageDescription: iWalk reads heart rate, distance and energy during your workout, and your age to show heart-rate zones.
         NSHealthUpdateUsageDescription: iWalk saves your walks, hikes and runs, with their route, to Health.
     entitlements:
       path: iWalkWatch/iWalkWatch.entitlements

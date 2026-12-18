@@ -1,6 +1,5 @@
 import Foundation
 import HealthKit
-import UIKit
 import iWalkCore
 
 /// Receives a Watch workout mirrored to the iPhone (watchOS 10+ `startMirroringToCompanionDevice`).
@@ -14,6 +13,8 @@ final class MirroredWorkout: NSObject {
     private(set) var startedAt: Date?
     private(set) var activity: ActivityKind = .walk
     private(set) var latest: MirrorUpdate?
+    /// Set by RootView from `scenePhase`: Live Activities can only start in the foreground.
+    var isForeground = false
     private var latestReceivedAt: Date?
     /// The route's length: the Watch starts "remaining" at the full route, so the largest seen.
     private var routeTotalKm: Double?
@@ -50,11 +51,12 @@ final class MirroredWorkout: NSObject {
 
     /// Live Activities can only be started from the foreground; RootView calls this again on activation.
     func startLiveActivityIfPossible() {
-        guard isActive, !liveActivity.isRunning, UIApplication.shared.applicationState == .active else { return }
+        guard isActive, !liveActivity.isRunning, isForeground else { return }
         liveActivity.start(routeName: latest?.routeName ?? activity.title, activity: activity, state: contentState)
     }
 
     var isPaused: Bool { latest?.isPaused ?? false }
+    var isOffRoute: Bool { latest?.offRoute ?? false }
     var distanceKm: Double { latest?.distanceKm ?? 0 }
     var heartRate: Double? { latest?.heartRate }
 
@@ -77,6 +79,35 @@ final class MirroredWorkout: NSObject {
               fromWatch: true, totalKm: routeTotalKm)
     }
 
+    // MARK: Control from the iPhone
+
+    /// Pause, resume or end the Watch's workout from here. Needs the Watch in range.
+    func send(_ command: MirrorCommand) async -> String? {
+        guard let session, isConnected, let data = try? JSONCoding.encoder.encode(command) else {
+            return "The Watch is out of range. Use the Watch to \(command.rawValue) the workout."
+        }
+        do {
+            try await session.sendToRemoteWorkoutSession(data: data)
+            return nil
+        } catch {
+            return "Couldn't reach the Watch: \(error.localizedDescription)"
+        }
+    }
+
+    /// The Watch's walk reached the iPhone, so it has ended, even if the "ended" state never came
+    /// through (the Watch was out of range when it ended).
+    func watchSessionArrived(_ session: SessionDTO) {
+        guard isActive, session.source == .watch, let startedAt,
+              session.end > startedAt.addingTimeInterval(-60) else { return }
+        finish()
+    }
+
+    /// Closes the live view of a Watch walk that's out of range; the walk still syncs when it ends.
+    func closeLiveView() {
+        session?.delegate = nil
+        finish()
+    }
+
     private func finish() {
         liveActivity.end(contentState)
         isActive = false
@@ -93,9 +124,6 @@ final class MirroredWorkout: NSObject {
         }
         latestReceivedAt = .now
         isConnected = true
-        if update.offRoute != wasOff {
-            UINotificationFeedbackGenerator().notificationOccurred(update.offRoute ? .warning : .success)
-        }
         startLiveActivityIfPossible()
         liveActivity.update(contentState, force: update.offRoute != wasOff || update.isPaused != wasPaused)
     }

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(NetworkMonitor.self) private var network
     @AppStorage("healthSyncRange") private var range: HealthImporter.Range = .days30
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -14,7 +15,7 @@ struct SettingsView: View {
                     Picker("Theme", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveSegmentedPicker()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
@@ -46,6 +47,8 @@ struct SettingsView: View {
 
                 OfflineMapsSection()
 
+                SpotifySettingsSection()
+
                 Section("Apple Watch") {
                     NavigationLink {
                         SyncDebugView()
@@ -61,6 +64,11 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 

@@ -19,6 +19,8 @@ public enum HealthTypes {
             HKQuantityType(.heartRate),
             HKQuantityType(.distanceWalkingRunning),
             HKQuantityType(.activeEnergyBurned),
+            // Age, for heart-rate zones on the Watch (220 minus age).
+            HKCharacteristicType(.dateOfBirth),
         ]
     }
 

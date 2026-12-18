@@ -16,6 +16,7 @@ struct OfflineMapView: View {
     @State private var offset: CGSize = .zero
     @GestureState private var pinch: CGFloat = 1
     @GestureState private var drag: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -47,7 +48,7 @@ struct OfflineMapView: View {
                         })
             )
             .onTapGesture(count: 2) {
-                withAnimation(.snappy) { zoom = 1; offset = .zero }
+                withAnimation(reduceMotion ? nil : .snappy) { zoom = 1; offset = .zero }
             }
         }
         .overlay(alignment: .topLeading) {
@@ -55,7 +56,7 @@ struct OfflineMapView: View {
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(.regularMaterial, in: Capsule())
+                .floatingGlass(in: Capsule(), interactive: false)
                 .padding(8)
         }
         .accessibilityElement(children: .ignore)

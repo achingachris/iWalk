@@ -10,6 +10,8 @@ import iWalkStore
 /// - The comparison runs on the device, so it works offline.
 /// - Snapping waits until the phone is online; sessions stay unchecked until then.
 /// - Nothing changes the saved route until the user picks Update or Save as new route.
+/// - A walk started without a route becomes a route only when the user says so: it waits as
+///   `awaitingSave`, and the app asks after the walk.
 @Observable
 final class RouteReviewer {
     enum Decision { case updateRoute, saveAsNewRoute, keepOriginal }
@@ -31,8 +33,8 @@ final class RouteReviewer {
     static let minimumNewRouteM = 200.0
 
     /// Reviews every finished walk that hasn't been checked yet: walks that followed a route are
-    /// compared with it, and walks without a route are saved as new routes. Walks imported from
-    /// Health are only linked to a route they followed; they become routes when the user asks.
+    /// compared with it, and walks without a route wait for the user to save them as a route.
+    /// Walks imported from Health are only linked to a route they followed.
     ///
     /// Runs in its own task, so a view task that restarts (History filling during a sync)
     /// doesn't cancel it halfway; walks that arrive while it runs get another pass.
@@ -60,7 +62,7 @@ final class RouteReviewer {
         ))) ?? []
 
         var routesChanged = relinkDuplicateRoutes()
-        var shapes = RouteShapes(context: context)
+        let shapes = RouteShapes(context: context)
         for (i, session) in unchecked.enumerated() {
             MediaStore.attachCaptures(to: session, in: context)   // photos and notes taken during it
             let track = session.trackPoints.map(\.coordinate)
@@ -78,10 +80,8 @@ final class RouteReviewer {
                     session.routeReview = .dismissed     // "Save as route" is up to the user
                     continue
                 } else {
-                    if await createRoute(from: session, track: track, automatic: true) != nil {
-                        routesChanged = true
-                        shapes = RouteShapes(context: context)
-                    }
+                    // Asked after the walk; too short to be worth a route otherwise.
+                    session.routeReview = Geo.length(of: track) >= Self.minimumNewRouteM ? .awaitingSave : .dismissed
                     continue
                 }
             }
@@ -192,17 +192,12 @@ final class RouteReviewer {
         return changed
     }
 
-    /// Saves a walk as a new route, named after the walk: the track matched to OSM paths, with
-    /// distance, time and elevation. Where the server can't match it (no map data there, no paths
-    /// nearby) the recorded track itself becomes the route.
-    ///
-    /// The automatic path (walks recorded without a route) waits until online, so the route can be
-    /// matched to paths; a walk the user saves offline uses its recorded track straight away.
-    @discardableResult
-    private func createRoute(from session: SessionRecord, track: [Coordinate], automatic: Bool) async -> RouteRecord? {
+    /// Saves a walk as a new route, named `name` or after the walk: the track matched to OSM
+    /// paths when online, with distance, time and elevation. Offline, or where the server can't
+    /// match it (no map data there, no paths nearby), the recorded track itself becomes the route.
+    private func createRoute(from session: SessionRecord, track: [Coordinate], name: String?) async -> RouteRecord? {
         guard Geo.length(of: track) >= Self.minimumNewRouteM else {
-            if automatic { session.routeReview = .dismissed }   // too short to be worth a route
-            lastError = automatic ? nil : "This walk is too short to save as a route."
+            lastError = "This walk is too short to save as a route."
             return nil
         }
         var planned: PlannedRoute?
@@ -210,19 +205,12 @@ final class RouteReviewer {
             do {
                 let snapped = try await valhalla.snap(track: track, activity: session.activity)
                 if snapped.coords.count >= 2, snapped.distanceKm >= 0.05 { planned = snapped }
-            } catch where Self.isNetworkError(error) {
-                if automatic {
-                    lastError = "Couldn't save a walk as a route: \(error.localizedDescription)"
-                    return nil   // try again when the connection is back
-                }
             } catch {
-                // Not on the server's map: fall back to the recorded track below.
+                // Offline after all, or not on the server's map: use the recorded track below.
             }
-        } else if automatic {
-            return nil   // match it to paths once online
         }
         let route = proposal(from: planned ?? recordedRoute(session, track: track),
-                             replacing: RouteDTO(id: UUID(), name: routeName(for: session),
+                             replacing: RouteDTO(id: UUID(), name: routeName(for: session, preferred: name),
                                                  activity: session.activity, waypoints: [], isLoop: false,
                                                  coords: [], distanceKm: 0, durationMin: 0, elevGainM: nil,
                                                  elevProfile: nil, elevationIntervalM: nil))
@@ -237,11 +225,11 @@ final class RouteReviewer {
         return record
     }
 
-    /// Saves a walk from History as a new route (any walk, including ones imported from Health
-    /// or already linked to another route). Returns the new route.
-    func saveAsRoute(_ session: SessionRecord) async throws -> RouteRecord {
+    /// Saves a walk as a new route (any walk, including ones imported from Health or already
+    /// linked to another route), named `name` when given. Returns the new route.
+    func saveAsRoute(_ session: SessionRecord, name: String? = nil) async throws -> RouteRecord {
         let track = session.trackPoints.map(\.coordinate)
-        guard let route = await createRoute(from: session, track: track, automatic: false) else {
+        guard let route = await createRoute(from: session, track: track, name: name) else {
             throw SaveError(message: lastError ?? "Couldn't save this walk as a route.")
         }
         try context.save()
@@ -249,14 +237,32 @@ final class RouteReviewer {
         return route
     }
 
+    /// The user chose not to save a walk without a route as a route. History still offers it.
+    func declineSave(_ session: SessionRecord) {
+        guard session.routeReview == .awaitingSave else { return }
+        session.routeReview = .dismissed
+        try? context.save()
+    }
+
+    /// A name to offer for a new route from this walk: the walk's own name, or one from the time
+    /// of day and the area where it started ("Evening run in Old Town").
+    func suggestedRouteName(for session: SessionRecord) async -> String {
+        if let name = session.name { return name }
+        return await WalkNamer.shared.name(activity: session.activity, start: session.start,
+                                           at: session.trackPoints.first?.coordinate,
+                                           taken: WalkNamer.takenNames(in: context))
+    }
+
     struct SaveError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
-    /// The walk's own name, unique among routes; a date-based name for walks without one.
-    private func routeName(for session: SessionRecord) -> String {
-        let base = session.name ?? session.routeName.map { "\($0) (walked)" } ?? {
+    /// The name the user gave, or the walk's own name, unique among routes; a date-based name
+    /// for walks without one.
+    private func routeName(for session: SessionRecord, preferred: String? = nil) -> String {
+        let typed = preferred?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = typed.flatMap { $0.isEmpty ? nil : $0 } ?? session.name ?? session.routeName.map { "\($0) (walked)" } ?? {
             let f = DateFormatter()
             f.dateFormat = "d MMM HH:mm"
             return "\(session.activity.title) \(f.string(from: session.start))"

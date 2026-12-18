@@ -10,12 +10,18 @@ struct LiveWorkoutView: View {
     @Environment(MirroredWorkout.self) private var mirror
     @Environment(NetworkMonitor.self) private var network
 
+    private var isOffRoute: Bool { mirror.isActive ? mirror.isOffRoute : tracking.isOffRoute }
+
     var body: some View {
-        if mirror.isActive {
-            MirroredView()
-        } else {
-            PhoneTrackingView()
+        Group {
+            if mirror.isActive {
+                MirroredView()
+            } else {
+                PhoneTrackingView()
+            }
         }
+        // Going off the planned route warns; getting back on it confirms.
+        .sensoryFeedback(trigger: isOffRoute) { _, offRoute in offRoute ? .warning : .success }
     }
 }
 
@@ -53,7 +59,7 @@ private struct PhoneTrackingView: View {
                     RouteShapeView(planned: tracking.route?.coords ?? [],
                                    track: tracking.track.points.map(\.coordinate),
                                    current: tracking.currentLocation)
-                        .background(Color(.secondarySystemBackground))
+                        .background(.background.secondary)
                 } else {
                     Map(initialPosition: .userLocation(followsHeading: false, fallback: .automatic)) {
                         LiveRouteContent(route: tracking.route, alongKm: data.alongKm,
@@ -76,50 +82,57 @@ private struct PhoneTrackingView: View {
             .overlay(alignment: .bottomTrailing) {
                 HStack {
                     if showsMap { MapLookMenu() }
-                    Button(plainBackground ? "Map" : "Plain", systemImage: plainBackground ? "map" : "scribble") {
+                    Button(plainBackground ? "Show map" : "Show route only",
+                           systemImage: plainBackground ? "map" : "point.topleft.down.to.point.bottomright.curvepath") {
                         plainBackground.toggle()
                     }
-                    .buttonStyle(.bordered)
-                    .background(.regularMaterial, in: Capsule())
+                    .labelStyle(.iconOnly)
+                    .glassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
                 }
+                .glassGroup()
                 .padding()
                 .padding(.bottom, 24)
             }
 
             VStack(spacing: 12) {
+                NowPlayingBar()
                 LiveDashboard(data: data)
                 if let error = tracking.lastError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
-                Button(role: .destructive) {
+                // Finishing saves the walk, so it isn't styled as destructive; Discard in the dialog is.
+                Button {
                     confirmingStop = true
                 } label: {
-                    Label(tracking.state == .saving ? "Saving…" : "Finish", systemImage: "stop.fill")
+                    Label(tracking.state == .saving ? "Saving…" : "Finish", systemImage: "flag.checkered")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .tint(.red)
+                .tint(tracking.activity.liveColor)
                 .controlSize(.large)
                 .disabled(tracking.state != .running)
+                // On the button, so where the dialog shows as a popover (wide screens) it points here.
+                .confirmationDialog("Finish this workout?", isPresented: $confirmingStop) {
+                    Button("Save") { Task { await tracking.stop() } }
+                    Button("Discard", role: .destructive) { tracking.discard() }
+                    Button("Keep going", role: .cancel) {}
+                }
             }
             .padding(.horizontal)
             .padding(.top, 18)
             .padding(.bottom, 8)
             .background {
-                Color(.systemBackground)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea(edges: [.bottom, .horizontal])
             }
             .padding(.top, -28)
-        }
-        .confirmationDialog("Finish this workout?", isPresented: $confirmingStop) {
-            Button("Save") { Task { await tracking.stop() } }
-            Button("Discard", role: .destructive) { tracking.discard() }
-            Button("Keep going", role: .cancel) {}
         }
     }
 }
@@ -164,7 +177,7 @@ private struct MirroredView: View {
                                    routeColor: RouteStyle.original, current: current)
                 } else {
                     RouteShapeView(planned: route?.coords ?? [], current: current)
-                        .background(Color(.secondarySystemBackground))
+                        .background(.background.secondary)
                 }
                 VStack(spacing: 8) {
                     Label(mirror.isConnected ? "Recording on Apple Watch" : "Watch out of range. Still recording on the Watch.",
@@ -173,7 +186,7 @@ private struct MirroredView: View {
                         .foregroundStyle(mirror.isConnected ? Color.primary : Color.orange)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(.regularMaterial, in: Capsule())
+                        .floatingGlass(in: Capsule(), interactive: false)
                     if mirror.latest?.offRoute == true {
                         Banner(text: "Off route", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     }
@@ -185,21 +198,77 @@ private struct MirroredView: View {
             }
 
             VStack(spacing: 10) {
+                NowPlayingBar()
                 LiveDashboard(data: data)
-                Text(mirror.isPaused ? "Paused on Watch" : "Pause or end the workout on your Watch.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                MirrorControls()
             }
             .padding(.horizontal)
             .padding(.top, 18)
             .padding(.bottom, 8)
             .background {
-                Color(.systemBackground)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(.background)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: -4)
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea(edges: [.bottom, .horizontal])
             }
             .padding(.top, -28)
+        }
+    }
+}
+
+/// Pause, resume and end a Watch workout from the iPhone. Out of range, the live view can be
+/// closed instead; the walk syncs here once the Watch ends it.
+private struct MirrorControls: View {
+    @Environment(MirroredWorkout.self) private var mirror
+    @State private var message: String?
+    @State private var confirmingEnd = false
+    @State private var sending = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if mirror.isConnected {
+                HStack(spacing: 10) {
+                    Button {
+                        send(mirror.isPaused ? .resume : .pause)
+                    } label: {
+                        Label(mirror.isPaused ? "Resume" : "Pause", systemImage: mirror.isPaused ? "play.fill" : "pause.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(mirror.isPaused ? .green : .yellow)
+                    Button(role: .destructive) {
+                        confirmingEnd = true
+                    } label: {
+                        Label("End", systemImage: "xmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .confirmationDialog("End the workout on your Watch?", isPresented: $confirmingEnd, titleVisibility: .visible) {
+                        Button("End Workout", role: .destructive) { send(.end) }
+                    }
+                }
+                .controlSize(.large)
+                .disabled(sending)
+            } else {
+                Button("Close Live View", systemImage: "xmark.circle") { mirror.closeLiveView() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                Text("The Watch keeps recording. The walk shows up here when it ends.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.orange)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: mirror.isPaused)
+    }
+
+    private func send(_ command: MirrorCommand) {
+        sending = true
+        Task {
+            message = await mirror.send(command)
+            sending = false
         }
     }
 }

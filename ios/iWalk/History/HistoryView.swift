@@ -9,6 +9,7 @@ struct HistoryView: View {
     @Query(sort: \SessionRecord.start, order: .reverse) private var sessions: [SessionRecord]
     @Environment(AppServices.self) private var services
     @Environment(RouteReviewer.self) private var reviewer
+    @Environment(HealthImporter.self) private var importer
     @State private var healthWorkouts: [HKWorkout] = []
     @AppStorage("historyFavoritesOnly") private var favoritesOnly = false
     @State private var savingID: UUID?
@@ -24,13 +25,18 @@ struct HistoryView: View {
         favoritesOnly ? sessions.filter(\.isFavorite) : sessions
     }
 
+    private var showsHealthSection: Bool { !favoritesOnly && !otherWorkouts.isEmpty }
+
+    private var emptyMessage: String {
+        favoritesOnly ? "Tap the heart on a walk to add it here." : "Walks you record or import from Health appear here."
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if shown.isEmpty {
-                        Text(favoritesOnly ? "No favourites yet. Tap the heart on a walk to add it here." : "No recorded sessions yet.")
-                            .foregroundStyle(.secondary)
+                    if shown.isEmpty, showsHealthSection {
+                        Text(emptyMessage).foregroundStyle(.secondary)
                     }
                     ForEach(shown) { s in
                         NavigationLink {
@@ -61,7 +67,7 @@ struct HistoryView: View {
                 } header: {
                     Text(favoritesOnly ? "Favourites" : "Walks")
                 }
-                if !favoritesOnly, !otherWorkouts.isEmpty {
+                if showsHealthSection {
                     Section {
                         ForEach(otherWorkouts, id: \.uuid) { w in
                             HealthOnlyRow(workout: w)
@@ -73,7 +79,15 @@ struct HistoryView: View {
                     }
                 }
             }
+            .overlay {
+                if shown.isEmpty, !showsHealthSection {
+                    ContentUnavailableView(favoritesOnly ? "No favourites yet" : "No walks yet",
+                                           systemImage: favoritesOnly ? "heart" : "figure.walk",
+                                           description: Text(emptyMessage))
+                }
+            }
             .navigationTitle("History")
+            .settingsToolbarButton()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Picker("Show", selection: $favoritesOnly) {
@@ -84,8 +98,12 @@ struct HistoryView: View {
                 }
             }
             .refreshable { await loadWorkouts() }
-            .task { await loadWorkouts() }
-            .alert("Save as route", isPresented: .constant(message != nil)) {
+            .task {
+                await loadWorkouts()
+                await importer.refillMissingTracks()   // Health copies whose GPS route came late
+            }
+            .alert("Save as route", isPresented: Binding(get: { message != nil },
+                                                         set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }
             } message: {
                 Text(message ?? "")
@@ -150,21 +168,28 @@ extension SessionRecord {
 private struct SessionRow: View {
     @Bindable var session: SessionRecord
     var isSaving = false
+    @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: session.activity.systemImage).font(.title2).frame(width: 36)
+        AdaptiveStack(spacing: 12) {
+            Image(systemName: session.activity.systemImage).font(.title2).frame(width: iconWidth)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).font(.headline)
                 Text("\(session.start.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: session.distanceKm)) · \(Format.duration(session.end.timeIntervalSince(session.start)))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     Label(session.source.title, systemImage: session.source.systemImage)
                     if !session.hasMap {
                         Label("No map", systemImage: "map")
                     }
                     WalkWeatherBadge(session: session)
+                    if let mood = session.musicMood {
+                        Label(mood, systemImage: "music.note")
+                            .lineLimit(1)
+                            .accessibilityLabel("Music Mood: \(mood)")
+                    }
                     if session.name != nil, let route = session.routeName, route != session.title {
                         Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                             .lineLimit(1)
@@ -181,9 +206,13 @@ private struct SessionRow: View {
                     Label("Different path from the route. Review", systemImage: "arrow.triangle.branch")
                         .font(.caption.bold())
                         .foregroundStyle(.orange)
+                } else if session.routeReview == .awaitingSave {
+                    Label("Save as a route?", systemImage: "plus.square.on.square")
+                        .font(.caption.bold())
+                        .foregroundStyle(RouteStyle.saved)
                 }
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             FavoriteButton(isFavorite: $session.isFavorite)
         }
     }
@@ -202,16 +231,17 @@ struct CompactLabel: LabelStyle {
 /// The heart: favourites a walk. Its own tap target, separate from the row's link.
 struct FavoriteButton: View {
     @Binding var isFavorite: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            withAnimation(.spring(duration: 0.3)) { isFavorite.toggle() }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { isFavorite.toggle() }
         } label: {
             Image(systemName: isFavorite ? "heart.fill" : "heart")
                 .font(.title3)
                 .foregroundStyle(isFavorite ? Color.pink : Color.secondary)
                 .symbolEffect(.bounce, value: isFavorite)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -249,14 +279,16 @@ extension SessionRecord {
 
 private struct HealthOnlyRow: View {
     let workout: HKWorkout
+    @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
     var body: some View {
         let activity = ActivityKind(workoutActivityType: workout.workoutActivityType)
         let km = workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
             .sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo)) ?? 0
-        HStack(spacing: 12) {
-            Image(systemName: activity.systemImage).font(.title2).frame(width: 36)
+        AdaptiveStack(spacing: 12) {
+            Image(systemName: activity.systemImage).font(.title2).frame(width: iconWidth)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity.title).font(.headline)
                 Text("\(workout.startDate.formatted(date: .abbreviated, time: .shortened)) · \(Format.distance(km: km)) · \(Format.duration(workout.duration))")
@@ -338,6 +370,7 @@ struct SessionDetailView: View {
                 }
                 WalkWeatherRow(session: session)
             }
+            SessionMusicSection(session: session)
             MomentsSection(session: session, media: media, thumbnails: thumbnails, moments: moments)
             RouteReviewSection(session: session, original: planned, track: track)
             saveAsRouteSection
@@ -378,11 +411,11 @@ struct SessionDetailView: View {
         .task { await fillVitalsFromHealth() }
     }
 
-    /// Any walk can become a route, unless it already is one or is being made into one
-    /// automatically (an iWalk walk recorded without a route, waiting to go online).
+    /// Any walk can become a route, unless it already is one or hasn't been checked against the
+    /// saved routes yet (a walk recorded without a route, just finished).
     @ViewBuilder private var saveAsRouteSection: some View {
-        let automatic = session.source != .health && session.routeId == nil && session.routeReview == nil
-        if session.routeReview != .created, !automatic,
+        let unchecked = session.source != .health && session.routeId == nil && session.routeReview == nil
+        if session.routeReview != .created, !unchecked,
            Geo.length(of: session.trackPoints.map(\.coordinate)) >= RouteReviewer.minimumNewRouteM {
             Section {
                 Button {
@@ -435,17 +468,9 @@ private struct RouteReviewSection: View {
     @State private var confirmingUpdate = false
 
     var body: some View {
-        if session.source != .health, session.routeId == nil, session.routeReview == nil,
-           Geo.length(of: track) >= RouteReviewer.minimumNewRouteM {
-            Section {
-                Label(network.isOnline ? "Saving this walk as a route…" : "This walk will be saved as a route, matched to the map, when you're online.",
-                      systemImage: "map")
-                    .font(.subheadline)
-                if let error = reviewer.lastError { Text(error).font(.caption).foregroundStyle(.red) }
-            }
-        } else if session.routeId != nil {
+        if session.routeId != nil {
             switch session.routeReview {
-            case .created:
+            case .created, .awaitingSave:
                 EmptyView()
             case .pending:
                 if let proposal = session.routeProposal { pendingSection(proposal) }

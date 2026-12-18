@@ -9,6 +9,7 @@ import iWalkStore
 struct iWalkWatchApp: App {
     @WKApplicationDelegateAdaptor private var delegate: WatchAppDelegate
     @State private var services = WatchServices.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,9 @@ struct iWalkWatchApp: App {
                 .environment(services.sync)
         }
         .modelContainer(services.container)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { services.sync.catchUp() }
+        }
     }
 }
 
@@ -46,7 +50,9 @@ final class WatchServices {
             try? context.fetch(FetchDescriptor<RouteRecord>(predicate: #Predicate { $0.id == id })).first?.dto
         }
         workout.onFinished = { [sync] session in sync.send(session) }
+        workout.onMissingRoute = { [sync] in sync.requestRoutes() }
         sync.onStartRequest = { [workout] request in workout.receive(request) }
+        sync.onRoutesUpdated = { [workout] in workout.routesUpdated() }
         sync.activate()
     }
 }

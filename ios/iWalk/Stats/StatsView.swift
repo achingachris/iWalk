@@ -11,10 +11,16 @@ struct StatsView: View {
     @Query(sort: \SessionRecord.start) private var sessions: [SessionRecord]
     @Query private var routes: [RouteRecord]
     @Environment(AppServices.self) private var services
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("statsPeriod") private var period: StatsPeriod = .month
     @AppStorage("statsActivity") private var activityRaw = "all"
     @State private var details = StatsDetails.shared
     @State private var selectedDate: Date?
+    @ScaledMetric(relativeTo: .caption2) private var dayDot: CGFloat = 30
+    @ScaledMetric(relativeTo: .subheadline) private var recordIcon: CGFloat = 34
+    @ScaledMetric(relativeTo: .caption2) private var habitLabelWidth: CGFloat = 40
+    @ScaledMetric(relativeTo: .caption2) private var habitCellHeight: CGFloat = 24
+    @ScaledMetric(relativeTo: .caption) private var routeDistanceWidth: CGFloat = 70
 
     private var activity: ActivityKind? { ActivityKind(rawValue: activityRaw) }
     private var noun: String { activity.map { $0 == .run ? "run" : $0 == .hike ? "hike" : "walk" } ?? "walk" }
@@ -54,6 +60,7 @@ struct StatsView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Stats")
+            .settingsToolbarButton()
             .navigationDestination(for: UUID.self) { id in
                 if let session = sessions.first(where: { $0.id == id }) {
                     SessionDetailView(session: session)
@@ -70,29 +77,16 @@ struct StatsView: View {
             Picker("Period", selection: $period) {
                 ForEach(StatsPeriod.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    chip("All", systemImage: "figure.mixed.cardio", tag: "all")
-                    ForEach([ActivityKind.walk, .hike, .run], id: \.self) {
-                        chip($0.title, systemImage: $0.systemImage, tag: $0.rawValue)
-                    }
+            .adaptiveSegmentedPicker()
+            Picker("Activity", selection: $activityRaw) {
+                Label("All", systemImage: "figure.mixed.cardio").tag("all")
+                ForEach([ActivityKind.walk, .hike, .run], id: \.self) {
+                    Label($0.title, systemImage: $0.systemImage).tag($0.rawValue)
                 }
             }
+            .adaptiveSegmentedPicker()
         }
         .padding(.top, 4)
-    }
-
-    private func chip(_ title: String, systemImage: String, tag: String) -> some View {
-        Button { activityRaw = tag } label: {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(activityRaw == tag ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
-                .foregroundStyle(activityRaw == tag ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
@@ -101,7 +95,7 @@ struct StatsView: View {
         } description: {
             Text("Record a walk, or bring in your past walks from Settings, Sync from Health.")
         } actions: {
-            Button("Open Settings") { services.selectedTab = .settings }
+            Button("Open Settings") { services.showingSettings = true }
                 .buttonStyle(.borderedProminent)
         }
         .padding(.top, 40)
@@ -111,7 +105,9 @@ struct StatsView: View {
 
     private func summary(_ now: Totals, previous: Totals?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        // Two tiles a row; one at accessibility text sizes, so values aren't shrunk or cut.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
             tile("Distance", Format.distance(km: now.distanceKm), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                  change: change(now.distanceKm, previous?.distanceKm))
             tile("Time", Format.minutes(now.duration / 60), systemImage: "clock",
@@ -338,12 +334,17 @@ struct StatsView: View {
                     let km = dayKm[day]
                     VStack(spacing: 4) {
                         Circle()
-                            .fill(km.map { StatsPalette.heat($0 / weekPeak) } ?? Color(.tertiarySystemFill))
-                            .frame(width: 30, height: 30)
+                            .fill(km.map { AnyShapeStyle(StatsPalette.heat($0 / weekPeak)) } ?? AnyShapeStyle(.fill.tertiary))
+                            // Grows with the text size, but never wider than its seventh of the row.
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: dayDot)
                             .overlay {
                                 if let km {
                                     Text(km < 10 ? String(format: "%.1f", km) : "\(Int(km))")
-                                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .padding(2)
                                         .foregroundStyle(StatsPalette.label(on: km / weekPeak))
                                 }
                             }
@@ -359,6 +360,9 @@ struct StatsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(day.formatted(.dateTime.weekday(.wide)))
+                    .accessibilityValue(km.map { Format.distance(km: $0) } ?? "None")
                 }
             }
             if !dayKm.isEmpty {
@@ -392,24 +396,32 @@ struct StatsView: View {
 
     private func record(_ title: String, _ value: String, _ walk: WalkFacts, icon: String, tint: Color) -> some View {
         NavigationLink(value: walk.id) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(tint, in: RoundedRectangle(cornerRadius: 9))
+            AdaptiveStack(spacing: 12) {
+                // The icon and chevron are decorative; at accessibility sizes the room goes to the text.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: recordIcon, height: recordIcon)
+                        .background(tint, in: RoundedRectangle(cornerRadius: 9))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text("\(walk.title) · \(walk.start.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(value).font(.headline).monospacedDigit().foregroundStyle(tint)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.vertical, 8)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -423,9 +435,11 @@ struct StatsView: View {
         return card("When you \(noun)", systemImage: "calendar") {
             VStack(spacing: 4) {
                 HStack(spacing: 4) {
-                    Text("").frame(width: 40)
+                    Text("").frame(width: habitLabelWidth)
                     ForEach(DaySlot.allCases) { slot in
-                        Text(slot.title.prefix(3)).font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        Text(slot.title.prefix(3)).font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 ForEach(0..<7, id: \.self) { day in
@@ -433,20 +447,22 @@ struct StatsView: View {
                         Text(StatsMath.weekdays[day].prefix(3))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .leading)
+                            .frame(width: habitLabelWidth, alignment: .leading)
                         ForEach(DaySlot.allCases) { slot in
                             let count = grid[day][slot.rawValue]
                             let share = Double(count) / Double(peak)
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(count == 0 ? Color(.tertiarySystemFill) : StatsPalette.heat(share))
+                                .fill(count == 0 ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(StatsPalette.heat(share)))
                                 .overlay {
                                     if count > 0 {
                                         Text("\(count)")
-                                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                            .font(.caption2.weight(.bold).monospacedDigit())
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.6)
                                             .foregroundStyle(StatsPalette.label(on: share))
                                     }
                                 }
-                                .frame(height: 24)
+                                .frame(height: habitCellHeight)
                                 .frame(maxWidth: .infinity)
                                 .accessibilityLabel("\(StatsMath.weekdays[day]) \(slot.title): \(count)")
                         }
@@ -482,19 +498,21 @@ struct StatsView: View {
                                 services.routesPath = [route.id]
                                 services.selectedTab = .routes
                             } label: {
-                                HStack(spacing: 10) {
+                                AdaptiveStack(spacing: 10) {
                                     Circle()
                                         .fill(RouteStyle.color(RouteColors.index(of: route.id, in: routes)))
                                         .frame(width: 12, height: 12)
-                                    Text(route.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Spacer()
+                                        .accessibilityHidden(true)
+                                    Text(route.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     Text("\(stats.count)×").font(.headline).monospacedDigit()
                                     Text(Format.distance(km: stats.km))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 70, alignment: .trailing)
+                                        .frame(minWidth: routeDistanceWidth, alignment: .trailing)
                                 }
                                 .padding(.vertical, 8)
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -572,7 +590,7 @@ enum StatsPalette {
     static func heat(_ t: Double) -> Color {
         let t = min(max(t, 0), 1) * Double(stops.count - 1)
         let i = min(Int(t), stops.count - 2)
-        return mix(stops[i], stops[i + 1], t - Double(i))
+        return stops[i].mix(with: stops[i + 1], by: t - Double(i), in: .device)
     }
 
     /// Text on a heat colour: white on the dark end, black on the bright end.
@@ -589,11 +607,5 @@ enum StatsPalette {
         case "map", "map.fill", "globe.europe.africa.fill": .teal
         default: .green
         }
-    }
-
-    private static func mix(_ a: Color, _ b: Color, _ t: Double) -> Color {
-        let x = UIColor(a).cgColor.components ?? [0, 0, 0, 1], y = UIColor(b).cgColor.components ?? [0, 0, 0, 1]
-        func c(_ i: Int) -> Double { Double(x[min(i, x.count - 1)]) * (1 - t) + Double(y[min(i, y.count - 1)]) * t }
-        return Color(red: c(0), green: c(1), blue: c(2))
     }
 }

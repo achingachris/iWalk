@@ -40,6 +40,7 @@ struct ShareWalkSheet: View {
     @State private var photos: [UIImage] = []
     @State private var rendered: UIImage?
     @State private var gpxURL: URL?
+    @ScaledMetric private var choiceSize: CGFloat = 64
 
     init(session: SessionRecord) {
         self.session = session
@@ -55,7 +56,7 @@ struct ShareWalkSheet: View {
                     Picker("Format", selection: $format) {
                         ForEach(CardFormat.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveSegmentedPicker()
 
                     card
                         .frame(width: format.size.width, height: format.size.height)
@@ -123,11 +124,11 @@ struct ShareWalkSheet: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Color(.secondarySystemBackground)
+                    Rectangle().fill(.background.secondary)
                     Image(systemName: "map").foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 64, height: 64)
+            .frame(width: choiceSize, height: choiceSize)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
@@ -136,6 +137,7 @@ struct ShareWalkSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(image == nil ? "Map background" : "Photo background")
+        .accessibilityAddTraits(photo === image ? .isSelected : [])
     }
 
     private var card: some View {

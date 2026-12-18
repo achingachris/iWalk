@@ -7,6 +7,7 @@ BUNDLE_PREFIX = com.example
 // Valhalla server behind Caddy. Leave empty to plan with Apple walking directions.
 // xcconfig treats "//" as a comment, so write URLs as https:/$()/host
 IWALK_BASE_URL =
+SPOTIFY_CLIENT_ID =
 IWALK_API_KEY =
 
 #include? "Local.xcconfig"

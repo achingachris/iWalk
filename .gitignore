@@ -17,3 +17,6 @@ ios/Config/Local.xcconfig
 # Server secrets and built tiles
 server/.env
 server/custom_files/
+
+# Local agent skills (Xcode), not part of the app
+xcode-skills/

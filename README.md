@@ -69,6 +69,7 @@ Demo routes around Fort Jesus, Old Town and Mama Ngina Drive in Mombasa.
 - **Weather and planned walks.** Forecasts from Open-Meteo show the best times to go. Schedule a walk in iWalk with a countdown and a reminder, or add it to Calendar or Reminders.
 - **History and stats.** Favourite walks, add photos, videos, voice notes and notes, share a walk as an image, and see totals, trends, records and walking habits.
 - **Routes learn from your walks.** If you walked a different path, iWalk offers to update the saved route. A walk without a plan is saved as a new route once you're online.
+- **Walk with Spotify.** Pick a playlist for a route and it starts with the walk, on the iPhone or the Watch. The live screen shows what's playing, with play/pause and skip, and each finished walk gets its songs and a **Music Mood**. The mood comes from Apple's on-device model on iOS 26, or from the artists' genres on earlier versions.
 
 ## Requirements
 
@@ -114,6 +115,7 @@ Run `xcodegen generate` again after every pull and after adding or removing file
    - `BUNDLE_PREFIX`, such as `com.yourname`: pick one and never change it. Free accounts get 10 App IDs per 7 days.
    - `IWALK_BASE_URL`: write it as `https:/$()/your-host`, because `//` starts a comment in xcconfig. Leave it empty to use Apple Maps.
    - `IWALK_API_KEY`: the key from your server.
+   - `SPOTIFY_CLIENT_ID` (optional): the Client ID of an app you create in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Tick **Web API**, add the Redirect URI `iwalk-spotify://callback`, and add your Spotify account under **User Management**. Leave it empty to hide the music features. The app owner needs Spotify Premium, and only Premium accounts can start music from iWalk.
 3. Regenerate the project so it picks up the new values:
    ```bash
    xcodegen generate && open iWalk.xcodeproj

@@ -15,6 +15,7 @@ struct WalkWeatherRow: View {
     @Environment(NetworkMonitor.self) private var network
     @State private var hours: [WeatherService.Hour]?
     @State private var failed = false
+    @ScaledMetric(relativeTo: .title) private var symbolWidth: CGFloat = 40
 
     var body: some View {
         Group {
@@ -23,7 +24,7 @@ struct WalkWeatherRow: View {
                     Image(systemName: summary.symbol)
                         .symbolRenderingMode(.multicolor)
                         .font(.title)
-                        .frame(width: 40)
+                        .frame(width: symbolWidth)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(summary.condition.title) · \(summary.temperatureText)")
                             .font(.subheadline.weight(.semibold))
@@ -113,6 +114,11 @@ struct ForecastTarget: Identifiable {
     var durationMin: Double
     /// The saved route, when there is one: only saved routes can be scheduled.
     var routeId: UUID? = nil
+    /// For a route that isn't saved yet (in the planner): saves it and returns its ID, so it can
+    /// be scheduled in the same step.
+    var saveRoute: (() -> UUID?)? = nil
+    /// The playlist chosen in the planner for a route that isn't saved yet.
+    var playlist: PlaylistChoice? = nil
 }
 
 /// A one-line forecast for right now, that opens the full forecast.
@@ -159,7 +165,7 @@ struct ForecastButton: View {
             .contentShape(Rectangle())
             }
         }
-        .buttonStyle(.plain)
+        .forecastButtonStyle(compact: compact)
         .task(id: "\(target.id)-\(network.isOnline)") {
             guard network.isOnline else { return }
             now = try? await WeatherService.shared.forecast(at: target.start).first
@@ -168,10 +174,23 @@ struct ForecastButton: View {
     }
 }
 
+private extension View {
+    /// Compact: a standard bordered capsule, for a row of buttons. Full: plain, as a list row.
+    @ViewBuilder func forecastButtonStyle(compact: Bool) -> some View {
+        if compact {
+            buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+        } else {
+            buttonStyle(.plain)
+        }
+    }
+}
+
 /// The forecast for a walk at a chosen time, the best times in the next three days, and a
 /// reminder or calendar event for it.
 struct ForecastSheet: View {
     let target: ForecastTarget
+    /// A planned walk being changed: the sheet starts at its time and reminder and saves changes to it.
+    let editing: PlannedWalk?
     @Environment(\.dismiss) private var dismiss
     @Environment(NetworkMonitor.self) private var network
     @Environment(\.modelContext) private var context
@@ -183,7 +202,31 @@ struct ForecastSheet: View {
     @State private var best: [Date] = []
     @State private var eventShown = false
     @State private var reminderMessage: String?
-    @State private var remindBefore = 30
+    @State private var remindBefore: Int
+    /// The route to schedule: the target's, or the one saved when scheduling from the planner.
+    @State private var routeID: UUID?
+    /// The Spotify playlist for this walk; starts as the plan's or the route's.
+    @State private var playlist: PlaylistChoice?
+    @Environment(WalkMusic.self) private var music
+    @Environment(PhoneSync.self) private var sync
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(target: ForecastTarget, editing: PlannedWalk? = nil) {
+        self.target = target
+        self.editing = editing
+        _start = State(initialValue: editing?.start ?? ForecastSheet.nextHour())
+        _remindBefore = State(initialValue: editing.map { $0.remindMinutes ?? 0 } ?? 30)
+        _routeID = State(initialValue: target.routeId)
+        _playlist = State(initialValue: editing?.playlist ?? target.playlist)
+    }
+
+    private var canSchedule: Bool { routeID != nil || target.saveRoute != nil }
+
+    private var hasChanges: Bool {
+        guard let editing else { return false }
+        return editing.start != start || (editing.remindMinutes ?? 0) != remindBefore
+            || editing.playlist?.uri != playlist?.uri
+    }
 
     var body: some View {
         NavigationStack {
@@ -196,6 +239,12 @@ struct ForecastSheet: View {
                             HStack { ProgressView(); Text("Loading forecast…").foregroundStyle(.secondary) }
                         }
                     }
+                    // A planned walk can be moved without the forecast (offline).
+                    if editing != nil, error != nil {
+                        Section("Your \(target.activity.title.lowercased())") {
+                            DatePicker("Start", selection: $start, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+                        }
+                    }
                 } else {
                     if !best.isEmpty {
                         Section {
@@ -204,7 +253,7 @@ struct ForecastSheet: View {
                                     ForEach(best, id: \.self) { time in
                                         BestTimeChip(time: time, hours: Weather.window(hours, start: time, minutes: target.durationMin),
                                                      selected: Calendar.current.isDate(time, equalTo: start, toGranularity: .hour)) {
-                                            withAnimation(.snappy) { start = time }
+                                            withAnimation(reduceMotion ? nil : .snappy) { start = time }
                                         }
                                     }
                                 }
@@ -229,9 +278,18 @@ struct ForecastSheet: View {
                     Section("That day, hour by hour") {
                         HourStrip(hours: hours.filter { Calendar.current.isDate($0.time, inSameDayAs: start) },
                                   start: start, durationMin: target.durationMin) { time in
-                            withAnimation(.snappy) { start = time }
+                            withAnimation(reduceMotion ? nil : .snappy) { start = time }
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                    }
+                }
+                if music.spotify.isConfigured && (canSchedule || editing != nil) {
+                    Section {
+                        PlaylistRow(playlist: $playlist)
+                    } header: {
+                        Text("Music")
+                    } footer: {
+                        Text("Starts in Spotify when this \(target.activity.title.lowercased()) starts, on the iPhone or the Watch.")
                     }
                 }
                 Section {
@@ -242,11 +300,12 @@ struct ForecastSheet: View {
                         Text("1 hour before").tag(60)
                         Text("2 hours before").tag(120)
                     }
-                    if target.routeId != nil {
+                    if editing == nil, canSchedule {
                         Button {
                             Task { await schedule() }
                         } label: {
-                            Label(scheduled == start ? "Scheduled" : "Schedule in iWalk",
+                            Label(scheduled == start ? "Scheduled"
+                                  : routeID == nil ? "Save route and schedule" : "Schedule in iWalk",
                                   systemImage: scheduled == start ? "checkmark.circle.fill" : "calendar.badge.clock")
                         }
                         .disabled(scheduled == start)
@@ -264,18 +323,37 @@ struct ForecastSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let reminderMessage { Text(reminderMessage).foregroundStyle(.primary) }
-                        Text(target.routeId == nil
+                        Text(!canSchedule
                              ? "Save the route to schedule it in iWalk. The event or reminder includes the route, its distance and time, and the forecast. \(Weather.credit)."
+                             : editing != nil
+                             ? "Done saves your changes and moves the countdown and the notification. Events and reminders you added before aren't changed. \(Weather.credit)."
+                             : routeID == nil
+                             ? "Scheduling saves the route as “\(target.name)”, then adds a countdown to the Planned tab and a notification before it starts. The event or reminder includes the route, its distance and time, and the forecast. \(Weather.credit)."
                              : "Scheduling adds a countdown to the Planned tab and a notification before it starts. The event or reminder includes the route, its distance and time, and the forecast. \(Weather.credit).")
                     }
                 }
             }
-            .navigationTitle(target.name)
+            .navigationTitle(editing == nil ? target.name : "Change \(target.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if let editing {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { saveChanges(to: editing) }
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
             }
             .task(id: network.isOnline) { await load() }
+            // Edits are saved with Done; a swipe down mustn't drop them silently.
+            .interactiveDismissDisabled(hasChanges)
+            .onAppear {
+                // A new plan starts with the route's playlist.
+                guard editing == nil, playlist == nil, let routeID else { return }
+                playlist = try? context.fetch(FetchDescriptor<RouteRecord>(predicate: #Predicate { $0.id == routeID }))
+                    .first?.playlist
+            }
             .sheet(isPresented: $eventShown) {
                 EventEditor(event: makeEvent()).ignoresSafeArea()
             }
@@ -314,7 +392,8 @@ struct ForecastSheet: View {
             hours = try await WeatherService.shared.forecast(at: target.start)
             error = nil
             best = Weather.bestStarts(hours, minutes: target.durationMin)
-            if let first = best.first { start = first }   // a better default than the next hour
+            // A better default than the next hour; a planned walk keeps its own time.
+            if editing == nil, let first = best.first { start = first }
         } catch {
             self.error = "Couldn't load the forecast. \(error.localizedDescription)"
         }
@@ -355,18 +434,40 @@ struct ForecastSheet: View {
         return event
     }
 
-    /// Saves the walk to the Planned tab, with a notification before it.
+    /// Saves the walk to the Planned tab, with a notification before it. A route from the planner
+    /// that isn't saved yet is saved first.
     private func schedule() async {
-        let plan = PlannedWalk(routeId: target.routeId, routeName: target.name, activity: target.activity, start: start,
+        if routeID == nil { routeID = target.saveRoute?() }
+        guard let routeID else {
+            reminderMessage = "Couldn't save the route, so it isn't scheduled. Save it from the planner and try again."
+            return
+        }
+        let plan = PlannedWalk(routeId: routeID, routeName: target.name, activity: target.activity, start: start,
                                durationMin: target.durationMin, distanceKm: target.distanceKm,
                                startCoordinate: target.start, remindMinutes: remindBefore)
+        plan.playlist = playlist
         context.insert(plan)
         try? context.save()
+        sync.routesChanged()   // the Watch shows planned walks too
         scheduled = start
         let forecast = WeatherSummary(Weather.window(hours, start: start, minutes: target.durationMin))
         let allowed = await PlanNotifications.schedule(plan, forecast: forecast)
         reminderMessage = "Scheduled for \(start.formatted(date: .abbreviated, time: .shortened))."
             + (allowed ? "" : " Notifications are off for iWalk, so there's no alert; turn them on in Settings.")
+    }
+
+    /// Saves the new time, reminder and playlist (Done), and moves the notification with them.
+    private func saveChanges(to plan: PlannedWalk) {
+        if hasChanges {
+            plan.start = start
+            plan.remindMinutes = remindBefore
+            plan.playlist = playlist
+            try? context.save()
+            sync.routesChanged()
+            let forecast = WeatherSummary(Weather.window(hours, start: start, minutes: target.durationMin))
+            Task { await PlanNotifications.schedule(plan, forecast: forecast) }
+        }
+        dismiss()
     }
 
     private func addReminder() async {
@@ -420,8 +521,11 @@ private struct BestTimeChip: View {
             .overlay {
                 if selected { RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: 1.5) }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -431,6 +535,9 @@ private struct HourStrip: View {
     let start: Date
     let durationMin: Double
     let onPick: (Date) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 46
+    @ScaledMetric(relativeTo: .body) private var symbolHeight: CGFloat = 22
 
     var body: some View {
         let window = Set(Weather.window(hours, start: start, minutes: durationMin).map(\.time))
@@ -445,19 +552,23 @@ private struct HourStrip: View {
                                     .foregroundStyle(.secondary)
                                 Image(systemName: hour.condition.symbol(isDay: hour.isDay))
                                     .symbolRenderingMode(.multicolor)
-                                    .frame(height: 22)
+                                    .frame(height: symbolHeight)
                                 Text(Weather.temperature(hour.temperature))
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                 Text(hour.precipitationChance.map { "\(Int($0))%" } ?? " ")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.blue)
                             }
-                            .frame(width: 46)
+                            .frame(minWidth: columnWidth, minHeight: 44)
                             .padding(.vertical, 6)
                             .background(window.contains(hour.time) ? Color.accentColor.opacity(0.18) : .clear,
                                         in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(window.contains(hour.time) ? .isSelected : [])
+                        .accessibilityHint("Starts the walk at this hour")
                         .id(hour.time)
                     }
                 }
@@ -469,7 +580,7 @@ private struct HourStrip: View {
 
     private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
         guard let first = hours.first(where: { $0.time >= start.addingTimeInterval(-3599) }) else { return }
-        if animated {
+        if animated && !reduceMotion {
             withAnimation { proxy.scrollTo(first.time, anchor: .leading) }
         } else {
             proxy.scrollTo(first.time, anchor: .leading)

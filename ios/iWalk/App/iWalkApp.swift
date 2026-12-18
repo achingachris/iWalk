@@ -25,6 +25,7 @@ struct iWalkApp: App {
                 .environment(services.network)
                 .environment(services.reviewer)
                 .environment(services.healthImporter)
+                .environment(services.music)
         }
         .modelContainer(services.container)
     }
@@ -57,7 +58,7 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// Long-lived app services, shared through the environment.
 @Observable
 final class AppServices {
-    enum Tab: Hashable { case plan, routes, planned, history, stats, settings }
+    enum Tab: Hashable { case plan, routes, planned, history, stats }
 
     let container: ModelContainer
     let health = HKHealthStore()
@@ -69,10 +70,11 @@ final class AppServices {
     let tracking: TrackingSession
     let reviewer: RouteReviewer
     let healthImporter: HealthImporter
+    let music: WalkMusic
 
     var selectedTab: Tab = .plan
-    /// The floating tab bar is open, so things on its row (the planner pill) step aside.
-    var tabBarExpanded = false
+    /// Settings is shown as a sheet from the gear button in each tab.
+    var showingSettings = false
     /// The Routes tab's navigation stack, so other tabs can open a route's details.
     var routesPath: [UUID] = []
 
@@ -84,8 +86,15 @@ final class AppServices {
         mirror = MirroredWorkout(health: health, liveActivity: liveActivity)
         tracking = TrackingSession(health: health, context: container.mainContext, liveActivity: liveActivity)
         tracking.mirror = mirror
+        music = WalkMusic(spotify: SpotifyClient(), context: container.mainContext, network: network)
         mirror.install()
+        sync.onWatchSession = { [mirror] session in mirror.watchSessionArrived(session) }
         sync.activate()
+        // Planned walks now sync to the Watch with the routes; send the existing ones once.
+        if !UserDefaults.standard.bool(forKey: "plansSentToWatch") {
+            UserDefaults.standard.set(true, forKey: "plansSentToWatch")
+            sync.routesChanged()
+        }
     }
 
     /// Launches the Watch app into a workout ("Start on Apple Watch"), optionally following a route.
