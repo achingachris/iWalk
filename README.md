@@ -97,8 +97,10 @@ No server, Apple ID or config file is needed for a first look. Without a server,
 To build from the command line instead, from `ios/`:
 
 ```bash
-xcodebuild -project iWalk.xcodeproj -scheme iWalk -destination 'platform=iOS Simulator,name=iPhone 17' build
+xcodebuild -project iWalk.xcodeproj -scheme iWalk -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath ../build/DerivedData build
 ```
+
+Or run `ios/Tools/build.sh` from anywhere in the repo. It regenerates the project only when `project.yml` or the file list changed, reuses `build/DerivedData` so rebuilds stay incremental, and prints only errors, warnings and the result.
 
 Run `xcodegen generate` again after every pull and after adding or removing files.
 

@@ -29,8 +29,10 @@ Free-account notes: don't change `BUNDLE_PREFIX` once set (10 App IDs per 7 days
 
 ## Command-line builds
 ```bash
-xcodebuild -project iWalk.xcodeproj -scheme iWalk -destination 'platform=iOS Simulator,name=iPhone 17' build
+xcodebuild -project iWalk.xcodeproj -scheme iWalk -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath ../build/DerivedData build
 ```
+
+`Tools/build.sh [sim|device|watchsim]` does the same with one shared DerivedData and quiet output; `Tools/sim.sh` keeps a single simulator booted and `Tools/install-device.sh` installs the iPhone app and its embedded Watch app on your devices. They default to the maintainer's iPhone 18 Pro simulator; set `IWALK_SIM` (and `IWALK_WATCH_SIM`) to your own simulator UDIDs. See `../AGENTS.md`.
 
 ## Notes
 - On iPhone, `HKLiveWorkoutBuilder` / `associatedWorkoutBuilder()` need iOS 26. iWalk targets iOS 18, so the Watch sends live stats to the phone itself (`MirrorUpdate` over `sendToRemoteWorkoutSession`). Phone-only workouts use a live `HKWorkoutSession` on iOS 26 and later, and `HKWorkoutBuilder` before that.
